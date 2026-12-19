@@ -1,0 +1,58 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, dev ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read pinned Flutter version from pubspec.yaml
+        id: flutter_ver
+        shell: bash
+        run: |
+          VER=$(python3 -c '
+          import re, pathlib
+          text = pathlib.Path("pubspec.yaml").read_text(encoding="utf-8")
+          m = re.search(r"flutter:\s*[\x27\"]?([0-9]+\.[0-9]+\.[0-9]+)", text)
+          print(m.group(1) if m else "3.24.0")
+          ')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.flutter_ver.outputs.version }}
+          cache: true
+
+      - name: Stub ONNX if needed (optional fallback)
+        run: |
+          if [ -f scripts/onnx.sh ]; then
+            chmod +x scripts/onnx.sh
+            ./scripts/onnx.sh off || true
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK (arm64 for Android 12)
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshcore-open-arm64-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+
