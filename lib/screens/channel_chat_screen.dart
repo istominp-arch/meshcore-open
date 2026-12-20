@@ -17,6 +17,8 @@ import '../games/chess/chess_channel_notices.dart';
 import '../games/chess/chess_service.dart';
 import '../games/chess/ui/chess_channel_card.dart';
 import '../games/chess/ui/chess_games_sheet.dart';
+import '../games/battleship/battleship_transport.dart';
+import '../games/battleship/ui/battleship_screen.dart';
 import '../models/community.dart';
 import '../storage/community_store.dart';
 import '../utils/platform_info.dart';
@@ -3478,6 +3480,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             icon: Icons.sports_esports_outlined,
             label: chessMenuLabel(context, widget.channel),
           ),
+                    ChatComposerAction(
+            id: 'battleship',
+            icon: Icons.grid_on,
+            label: 'Морской бой',
+          ),
         ];
       },
       onAction: (action) {
@@ -3501,6 +3508,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             );
           case 'games':
             showChessGamesSheet(context, widget.channel);
+            break;
+                        case 'battleship':
+              _openBattleship(context);
+              break;
         }
       },
     );
@@ -3519,6 +3530,23 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
       send: (markerText) =>
           connector.sendChannelMessage(widget.channel, markerText),
     );
+  }
+  Future<void> _openBattleship(BuildContext context) async {
+  final connector = context.read<MeshCoreConnector>();
+  final transport = BattleshipTransport.fromChannel(
+    connector: connector,
+    channel: widget.channel,
+  );
+
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => BattleshipScreen(
+        transport: transport,
+        channel: widget.channel,
+      ),
+    ),
+  );
+  transport.dispose();
   }
 
   Future<void> _sendMessage() {

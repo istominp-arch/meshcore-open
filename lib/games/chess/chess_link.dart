@@ -13,7 +13,7 @@ import '../../services/notification_service.dart';
 import '../../storage/prefs_manager.dart';
 import '../game_packet.dart';
 import 'review_chess.dart';
-
+import '../battleship/battleship_packets.dart';
 /// A game payload heard on a channel.
 class ChessIncoming {
   final String channelId;
@@ -89,6 +89,7 @@ class ConnectorChessLink extends ChangeNotifier implements ChessLink {
   }
 
   void _emit(ParsedChannelData parsed) {
+    if (BattleshipWire.isBattleshipPayload(parsed.payload)) return;
     final channelId = connector.channelIdForSlot(parsed.channelIndex);
     if (channelId == null) return;
     _incoming.add(ChessIncoming(channelId, parsed.payload));
