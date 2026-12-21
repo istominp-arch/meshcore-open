@@ -287,24 +287,26 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
 
       _battleshipFramesSub?.cancel();
       _battleshipFramesSub = connector.receivedFrames.listen((frame) {
-        if (!mounted || frame.isEmpty || frame[0] != respCodeChannelDataRecv) {
-          return;
-        }
-        final parsed = parseChannelDataFrame(frame);
-        if (parsed == null || parsed.dataType != meshcoreOpenDataType) return;
-        if (!connector.channelMapConfirmed) return;
-        final chId = connector.channelIdForSlot(parsed.channelIndex);
-        if (chId == null || chId != widget.channel.storageId) return;
-        final text = utf8.decode(parsed.payload, allowMalformed: true).trim();
-        if (!text.startsWith('MB|INV|')) return;
+        if (!mounted || frame.isEmpty) return;
+        final text = _tryExtractBattleshipInviteText(frame);
+        if (text == null || !text.startsWith('MB|INV|')) return;
         setState(() {
           _pendingBattleshipInvite = IncomingMeshDm(
-            senderId: 'chan:${parsed.channelIndex}',
+            senderId: 'chan:${widget.channel.index}',
             text: text,
           );
         });
       });
     });
+  }
+
+  String? _tryExtractBattleshipInviteText(Uint8List frame) {
+    final direct = utf8.decode(frame, allowMalformed: true).trim();
+    final idx = direct.indexOf('MB|INV|');
+    if (idx >= 0) {
+      return direct.substring(idx).trim();
+    }
+    return null;
   }
 
   /// Places the unread divider above the oldest unread item (text message or

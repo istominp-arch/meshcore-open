@@ -3,11 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../connector/meshcore_connector.dart';
-import '../../connector/meshcore_protocol.dart';
 import '../../models/channel.dart';
 import '../chess/chess_link.dart';
-import '../game_packet.dart';
-import 'battleship_packets.dart';
 import 'mesh_game_transport.dart';
 
 class IncomingBattleshipFrame {
@@ -42,22 +39,19 @@ class BattleshipTransport implements MeshGameTransport {
   }
 
   void _onFrame(Uint8List frame) {
-    if (frame.isEmpty || frame[0] != respCodeChannelDataRecv) return;
-    final parsed = parseChannelDataFrame(frame);
-    if (parsed == null || parsed.dataType != meshcoreOpenDataType) return;
-    if (!connector.channelMapConfirmed) return;
+    if (frame.isEmpty) return;
+    final decoded = utf8.decode(frame, allowMalformed: true);
+    final idx = decoded.indexOf('MB|');
+    if (idx < 0) return;
 
-    final frameChannelId = connector.channelIdForSlot(parsed.channelIndex);
-    if (frameChannelId == null || frameChannelId != channelId) return;
+    final text = decoded.substring(idx).trim();
+    final payload = Uint8List.fromList(utf8.encode(text));
+    final senderId = 'chan:$channelId';
 
-    final text = utf8.decode(parsed.payload, allowMalformed: true).trim();
-    if (!text.startsWith('MB|')) return;
-
-    final senderId = 'chan:${parsed.channelIndex}';
     if (!_directMessages.isClosed) {
       _directMessages.add(IncomingMeshDm(senderId: senderId, text: text));
     }
-    pushIncoming(channelId: frameChannelId, payload: parsed.payload);
+    pushIncoming(channelId: channelId, payload: payload);
   }
 
   factory BattleshipTransport.fromChannel({
@@ -67,7 +61,7 @@ class BattleshipTransport implements MeshGameTransport {
   }) {
     final transport = BattleshipTransport(
       connector: connector,
-      channelId: channel.storageId ?? '',
+      channelId: channel.storageId ?? 'slot:${channel.index}',
       link: link,
     );
     transport._bindFrames();
@@ -75,17 +69,6 @@ class BattleshipTransport implements MeshGameTransport {
   }
 
   Stream<IncomingBattleshipFrame> get incoming => _incoming.stream;
-
-  Future<bool> sendFramed(
-    int kind,
-    Uint8List body, {
-    String? targetChannelId,
-  }) {
-    return sendRaw(
-      BattleshipWire.encode(kind, body),
-      targetChannelId: targetChannelId,
-    );
-  }
 
   Future<bool> sendRaw(Uint8List payload, {String? targetChannelId}) async {
     final target = targetChannelId ?? channelId;
@@ -97,20 +80,22 @@ class BattleshipTransport implements MeshGameTransport {
     }
 
     final slot = connector.channels
-        .where((c) => c.storageId == target)
+        .where((c) => (c.storageId ?? 'slot:${c.index}') == target)
         .map((c) => c.index)
         .firstOrNull;
     if (slot == null) return false;
 
-    return connector.sendChannelData(
-      channelIndex: slot,
-      dataType: meshcoreOpenDataType,
-      payload: payload,
-    );
+    final text = utf8.decode(payload, allowMalformed: true);
+    final channel = connector.channels
+        .where((c) => c.index == slot)
+        .firstOrNull;
+    if (channel == null) return false;
+
+    await connector.sendChannelMessage(channel, text);
+    return true;
   }
 
   void pushIncoming({required String channelId, required Uint8List payload}) {
-    if (!BattleshipWire.isBattleshipPayload(payload)) return;
     if (_incoming.isClosed) return;
     _incoming.add(
       IncomingBattleshipFrame(channelId: channelId, payload: payload),
