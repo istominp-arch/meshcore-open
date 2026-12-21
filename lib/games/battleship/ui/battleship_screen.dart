@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'battleship_game.dart';
+import '../battleship_game.dart';
 
 class BattleshipScreen extends StatefulWidget {
   final BattleshipController controller;

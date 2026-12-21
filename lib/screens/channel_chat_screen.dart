@@ -3537,16 +3537,21 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     connector: connector,
     channel: widget.channel,
   );
+    final controller = BattleshipController(
+      transport: transport,
+      opponentId: '',
+    );
 
-  await Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => BattleshipScreen(
-        transport: transport,
-        channel: widget.channel,
-      ),
-    ),
-  );
-  transport.dispose();
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => BattleshipScreen(controller: controller),
+        ),
+      );
+    } finally {
+      controller.dispose();
+      transport.dispose();
+    }
   }
 
   Future<void> _sendMessage() {

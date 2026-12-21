@@ -36,7 +36,7 @@ class BattleshipController extends ChangeNotifier {
   static const List<int> fleetSizes = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
 
   final MeshGameTransport transport;
-  final String opponentId;
+  String opponentId;
 
   StreamSubscription<IncomingMeshDm>? _sub;
 
@@ -55,7 +55,6 @@ class BattleshipController extends ChangeNotifier {
   BattleshipController({required this.transport, required this.opponentId}) {
     randomizeFleet();
     _sub = transport.incomingDirectMessages
-        .where((m) => m.senderId == opponentId)
         .listen(_onMessage);
   }
 
@@ -166,7 +165,12 @@ class BattleshipController extends ChangeNotifier {
     phase = MatchPhase.waitingAck;
     statusText = 'Выстрел в (${r + 1}, ${c + 1})...';
     notifyListeners();
-
+    
+if (opponentId.isEmpty) {
+  statusText = ‘Нет ID соперника для отправки хода’;
+  notifyListeners();
+  return;
+}
     await transport.sendDirectMessage(
       peerId: opponentId,
       text: 'MB|SHOT|$gameId|$seq|$r,$c',
@@ -178,6 +182,17 @@ class BattleshipController extends ChangeNotifier {
     if (parts.length < 3 || parts[0] != 'MB') return;
 
     final cmd = parts[1];
+    final canAcceptInvite = cmd == 'INV' &&
+    (opponentId.isEmpty ||
+        phase == MatchPhase.idle ||
+        phase == MatchPhase.invited);
+
+if (canAcceptInvite) {
+  opponentId = msg.senderId;
+} else if (opponentId.isNotEmpty && msg.senderId != opponentId) {
+  return;
+}
+
     final incomingGameId = parts[2];
 
     if (cmd == 'INV' && parts.length >= 4) {
