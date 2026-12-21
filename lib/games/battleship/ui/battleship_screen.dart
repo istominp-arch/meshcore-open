@@ -22,7 +22,12 @@ class BattleshipSoundController {
     if (!vibrationEnabled) return;
     try {
       await action();
-    } catch (_) {}
+      await HapticFeedback.vibrate();
+    } catch (_) {
+      try {
+        await HapticFeedback.vibrate();
+      } catch (_) {}
+    }
   }
 
   Future<void> _play(String cue, SystemSoundType fallbackSound) async {
@@ -181,11 +186,13 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
             icon: const Icon(Icons.more_vert),
             onSelected: (value) {
               if (value == 'toggle_sound') {
-                setState(() => _sound.soundEnabled = !_sound.soundEnabled);
+                final next = !_sound.soundEnabled;
+                setState(() => _sound.soundEnabled = next);
+                if (next) unawaited(_sound.playShot());
               } else if (value == 'toggle_vibration') {
-                setState(
-                  () => _sound.vibrationEnabled = !_sound.vibrationEnabled,
-                );
+                final next = !_sound.vibrationEnabled;
+                setState(() => _sound.vibrationEnabled = next);
+                if (next) unawaited(_sound._vibrate(HapticFeedback.mediumImpact));
               } else if (value == 'forfeit_exit') {
                 unawaited(_confirmForfeitAndExit());
               }
@@ -348,63 +355,162 @@ class _BoardGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: BattleshipController.gridSize,
-        crossAxisSpacing: 2,
-        mainAxisSpacing: 2,
-      ),
-      itemCount: BattleshipController.gridSize * BattleshipController.gridSize,
-      itemBuilder: (context, index) {
-        final r = index ~/ BattleshipController.gridSize;
-        final c = index % BattleshipController.gridSize;
-        final state = board[r][c];
-
-        Color bg = const Color(0xFFCFD8DC);
-        Widget? child;
-
-        if (state == CellState.ship && showShips) {
-          bg = const Color(0xFF1E88E5);
-        } else if (state == CellState.miss) {
-          child = const Center(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: _BattleshipScreenState._missDotColor,
-                shape: BoxShape.circle,
-              ),
-              child: SizedBox(width: 8, height: 8),
-            ),
-          );
-        } else if (state == CellState.hit) {
-          bg = const Color(0xFFFB8C00);
-          child = const Center(
-            child: Text(
-              '☠️',
-              style: TextStyle(fontSize: 13, height: 1.0),
-            ),
-          );
-        } else if (state == CellState.sunk) {
-          bg = const Color(0xFFD32F2F);
-          child = const Center(
-            child: Text(
-              '☠️',
-              style: TextStyle(fontSize: 15, height: 1.0),
-            ),
-          );
-        }
-
-        return InkWell(
-          onTap: onCellTap == null ? null : () => unawaited(onCellTap!(r, c)),
-          child: Container(
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: child,
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF263238),
+            Color(0xFF102027),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFF546E7A), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            offset: Offset(0, 4),
+            blurRadius: 10,
           ),
-        );
-      },
+        ],
+      ),
+      child: GridView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: BattleshipController.gridSize,
+          crossAxisSpacing: 2.5,
+          mainAxisSpacing: 2.5,
+        ),
+        itemCount: BattleshipController.gridSize * BattleshipController.gridSize,
+        itemBuilder: (context, index) {
+          final r = index ~/ BattleshipController.gridSize;
+          final c = index % BattleshipController.gridSize;
+          final state = board[r][c];
+
+          List<Color> cellGradient = const [
+            Color(0xFFECEFF1),
+            Color(0xFFB0BEC5),
+          ];
+          Color borderColor = const Color(0xFF90A4AE);
+          List<BoxShadow> shadows = const [
+            BoxShadow(
+              color: Color(0x33000000),
+              offset: Offset(0, 1.5),
+              blurRadius: 1.5,
+            ),
+          ];
+          Widget? child;
+
+          if (state == CellState.ship && showShips) {
+            cellGradient = const [
+              Color(0xFF42A5F5),
+              Color(0xFF1565C0),
+            ];
+            borderColor = const Color(0xFF90CAF9);
+            shadows = const [
+              BoxShadow(
+                color: Color(0x550D47A1),
+                offset: Offset(0, 2),
+                blurRadius: 2.5,
+              ),
+            ];
+          } else if (state == CellState.miss) {
+            cellGradient = const [
+              Color(0xFFE3F2FD),
+              Color(0xFFBBDEFB),
+            ];
+            child = const Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: _BattleshipScreenState._missDotColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x55000000),
+                      offset: Offset(0, 1),
+                      blurRadius: 1.5,
+                    ),
+                  ],
+                ),
+                child: SizedBox(width: 8, height: 8),
+              ),
+            );
+          } else if (state == CellState.hit) {
+            // Одиночное попадание: дым поверх приглушённого янтарного свечения.
+            cellGradient = const [
+              Color(0xFFFFB74D),
+              Color(0xFFEF6C00),
+            ];
+            borderColor = const Color(0xFFFFE0B2);
+            child = const Center(
+              child: Text(
+                '💨',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.0,
+                  shadows: [
+                    Shadow(
+                      color: Color(0x88000000),
+                      offset: Offset(0, 1),
+                      blurRadius: 2,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          } else if (state == CellState.sunk) {
+            // Полностью потопленный корабль: череп с костями.
+            cellGradient = const [
+              Color(0xFFE53935),
+              Color(0xFF8E0000),
+            ];
+            borderColor = const Color(0xFFFF8A80);
+            shadows = const [
+              BoxShadow(
+                color: Color(0x664A0000),
+                offset: Offset(0, 2),
+                blurRadius: 3,
+              ),
+            ];
+            child = const Center(
+              child: Text(
+                '☠️',
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.0,
+                  shadows: [
+                    Shadow(
+                      color: Color(0x99000000),
+                      offset: Offset(0, 1),
+                      blurRadius: 2,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return InkWell(
+            onTap: onCellTap == null ? null : () => unawaited(onCellTap!(r, c)),
+            borderRadius: BorderRadius.circular(3),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: cellGradient,
+                ),
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: borderColor, width: 0.7),
+                boxShadow: shadows,
+              ),
+              child: child,
+            ),
+          );
+        },
+      ),
     );
   }
 }
