@@ -42,6 +42,15 @@ class BattleshipController extends ChangeNotifier {
   String? _myBoardSalt;
   String? _enemyCommitHash;
   String statusText = 'Готово к бою';
+  int? _lastShotSeq;
+  int? _lastShotRow;
+  int? _lastShotCol;
+  DateTime? _lastShotAt;
+
+  int? get lastShotSeq => _lastShotSeq;
+  int? get lastShotRow => _lastShotRow;
+  int? get lastShotCol => _lastShotCol;
+  DateTime? get lastShotAt => _lastShotAt;
 
   BattleshipController({required this.transport, required this.opponentId}) {
     randomizeFleet();
@@ -169,6 +178,36 @@ class BattleshipController extends ChangeNotifier {
         return;
       }
     }
+    _lastShotSeq = seq;
+    _lastShotRow = r;
+    _lastShotCol = c;
+    _lastShotAt = DateTime.now();
+
+    await transport.sendDirectMessage(
+      peerId: opponentId,
+      text: 'MB|SHOT|$gameId|$seq|$r,$c',
+    );
+  }
+
+  Future<void> retryLastShot() async {
+    if (phase != MatchPhase.waitingAck || gameId == null) return;
+    final seq = _lastShotSeq;
+    final r = _lastShotRow;
+    final c = _lastShotCol;
+    if (seq == null || r == null || c == null) return;
+
+    if (opponentId.isEmpty) {
+      final fallbackPeer = _fallbackOpponentId();
+      if (fallbackPeer != null && fallbackPeer.isNotEmpty) {
+        opponentId = fallbackPeer;
+      } else {
+        return;
+      }
+    }
+    _lastShotAt = DateTime.now();
+    statusText = 'Повтор отправки выстрела (${r + 1}, ${c + 1})...';
+    notifyListeners();
+
     await transport.sendDirectMessage(
       peerId: opponentId,
       text: 'MB|SHOT|$gameId|$seq|$r,$c',
@@ -256,6 +295,10 @@ class BattleshipController extends ChangeNotifier {
       final c = int.parse(coords[1]);
       final code = parts[5];
 
+      _lastShotSeq = null;
+      _lastShotRow = null;
+      _lastShotCol = null;
+      _lastShotAt = null;
       enemyBoard[r][c] = switch (code) {
         'M' => CellState.miss,
         'S' => CellState.sunk,
@@ -272,6 +315,10 @@ class BattleshipController extends ChangeNotifier {
       }
       notifyListeners();
     } else if (cmd == 'GG') {
+      _lastShotSeq = null;
+      _lastShotRow = null;
+      _lastShotCol = null;
+      _lastShotAt = null;
       phase = MatchPhase.finished;
       statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
       notifyListeners();
