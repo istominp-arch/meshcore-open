@@ -4,6 +4,7 @@ import '../../connector/meshcore_connector.dart';
 import '../../models/channel.dart';
 import '../chess/chess_link.dart';
 import 'battleship_packets.dart';
+import 'mesh_game_transport.dart';
 import '../game_packet.dart';
 
 class IncomingBattleshipFrame {
@@ -16,7 +17,7 @@ class IncomingBattleshipFrame {
   });
 }
 
-class BattleshipTransport {
+class BattleshipTransport implements MeshGameTransport {
   final MeshCoreConnector connector;
   final String channelId;
   final ChessLink? link;

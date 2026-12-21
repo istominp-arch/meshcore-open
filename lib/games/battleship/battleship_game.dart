@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'mesh_game_transport.dart';
 
 enum CellState { empty, ship, miss, hit, sunk }
 enum ShotResult { miss, hit, sunk }
@@ -16,19 +17,6 @@ class ShipPlacement {
   ShipPlacement(this.id, this.cells);
 
   bool get isSunk => hits.length == cells.length;
-}
-
-/// Абстракция транспорта — подвязывается к вашему MeshCore Provider/Service
-abstract class MeshGameTransport {
-  String get localPeerId;
-  Future<void> sendDirectMessage({required String peerId, required String text});
-  Stream<IncomingMeshDm> get incomingDirectMessages;
-}
-
-class IncomingMeshDm {
-  final String senderId;
-  final String text;
-  IncomingMeshDm({required this.senderId, required this.text});
 }
 
 class BattleshipController extends ChangeNotifier {
