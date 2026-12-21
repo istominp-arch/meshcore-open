@@ -4,6 +4,7 @@ import '../../connector/meshcore_connector.dart';
 import '../../models/channel.dart';
 import '../chess/chess_link.dart';
 import 'battleship_packets.dart';
+import '../game_packet.dart';
 
 class IncomingBattleshipFrame {
   final String channelId;

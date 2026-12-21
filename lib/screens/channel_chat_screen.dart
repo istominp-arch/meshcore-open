@@ -17,6 +17,7 @@ import '../games/chess/chess_channel_notices.dart';
 import '../games/chess/chess_service.dart';
 import '../games/chess/ui/chess_channel_card.dart';
 import '../games/chess/ui/chess_games_sheet.dart';
+import '../games/battleship/battleship_game.dart';
 import '../games/battleship/battleship_transport.dart';
 import '../games/battleship/ui/battleship_screen.dart';
 import '../models/community.dart';

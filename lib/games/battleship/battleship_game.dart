@@ -165,9 +165,9 @@ class BattleshipController extends ChangeNotifier {
     phase = MatchPhase.waitingAck;
     statusText = 'Выстрел в (${r + 1}, ${c + 1})...';
     notifyListeners();
-    
+
 if (opponentId.isEmpty) {
-  statusText = ‘Нет ID соперника для отправки хода’;
+  statusText = 'Нет ID соперника для отправки хода';
   notifyListeners();
   return;
 }
