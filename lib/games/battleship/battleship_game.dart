@@ -287,17 +287,24 @@ class BattleshipController extends ChangeNotifier {
         cmd == 'INV' &&
         (opponentId.isEmpty ||
             phase == MatchPhase.idle ||
-            phase == MatchPhase.invited);
+            phase == MatchPhase.invited ||
+            phase == MatchPhase.finished);
 
     if (canAcceptInvite) {
       opponentId = msg.senderId;
-    } else if (opponentId.isNotEmpty && msg.senderId != opponentId) {
+    } else if (opponentId.isNotEmpty && msg.senderId != opponentId && cmd != 'INV') {
       return;
     }
 
     if (cmd == 'INV' && parts.length >= 4) {
       gameId = incomingGameId;
       _enemyCommitHash = parts[3];
+      _seenEnemySeq.clear();
+      _lastShotSeq = null;
+      _lastShotRow = null;
+      _lastShotCol = null;
+      _lastShotAt = null;
+      _isSendingShot = false;
       _pendingGgGameId = null;
       _pendingGgRetries = 0;
       phase = MatchPhase.invited;

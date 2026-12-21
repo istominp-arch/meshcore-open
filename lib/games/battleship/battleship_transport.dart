@@ -41,7 +41,11 @@ class BattleshipTransport implements MeshGameTransport {
   void _onFrame(Uint8List frame) {
     if (frame.isEmpty) return;
     final decoded = utf8.decode(frame, allowMalformed: true);
-    final idx = decoded.indexOf('MB|');
+    final idxColon = decoded.indexOf('MB:');
+    final idxPipe = decoded.indexOf('MB|');
+    final idx = (idxColon >= 0 && (idxPipe < 0 || idxColon < idxPipe))
+        ? idxColon
+        : idxPipe;
     if (idx < 0) return;
 
     final text = decoded.substring(idx).trim();
