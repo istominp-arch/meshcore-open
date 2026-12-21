@@ -322,7 +322,40 @@ class BattleshipController extends ChangeNotifier {
       phase = MatchPhase.finished;
       statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
       notifyListeners();
+    } else if (cmd == 'FF') {
+      _lastShotSeq = null;
+      _lastShotRow = null;
+      _lastShotCol = null;
+      _lastShotAt = null;
+      phase = MatchPhase.finished;
+      statusText = 'Победа: соперник сдался';
+      notifyListeners();
     }
+  }
+
+  Future<void> forfeitGame() async {
+    final currentGameId = gameId;
+    _lastShotSeq = null;
+    _lastShotRow = null;
+    _lastShotCol = null;
+    _lastShotAt = null;
+
+    if (currentGameId != null && phase != MatchPhase.idle && phase != MatchPhase.finished) {
+      final peer = opponentId.isNotEmpty ? opponentId : _fallbackOpponentId();
+      if (peer != null && peer.isNotEmpty) {
+        opponentId = peer;
+        try {
+          await transport.sendDirectMessage(
+            peerId: peer,
+            text: 'MB|FF|$currentGameId',
+          );
+        } catch (_) {}
+      }
+    }
+
+    phase = MatchPhase.finished;
+    statusText = 'Вы вышли из партии';
+    notifyListeners();
   }
 
   ShotResult _applyIncomingShot(int r, int c) {

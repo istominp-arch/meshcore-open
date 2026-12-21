@@ -4,43 +4,66 @@ import 'package:flutter/services.dart';
 
 import '../battleship_game.dart';
 
+/// Простой контроллер звуковых эффектов без внешних ассетов и правок pubspec.yaml.
+/// Использует платформенный канал `meshcore_open/battleship_sfx` (если подключён нативный
+/// Android SoundPool/ToneGenerator) с безопасным фолбэком на SystemSound + HapticFeedback.
 class BattleshipSoundController {
-  bool enabled;
+  bool soundEnabled;
+  bool vibrationEnabled;
+  static const MethodChannel _channel =
+      MethodChannel('meshcore_open/battleship_sfx');
 
-  BattleshipSoundController({this.enabled = true});
+  BattleshipSoundController({
+    this.soundEnabled = true,
+    this.vibrationEnabled = true,
+  });
+
+  Future<void> _vibrate(Future<void> Function() action) async {
+    if (!vibrationEnabled) return;
+    try {
+      await action();
+    } catch (_) {}
+  }
+
+  Future<void> _play(String cue, SystemSoundType fallbackSound) async {
+    if (!soundEnabled) return;
+    try {
+      await _channel.invokeMethod<void>('play', {'cue': cue});
+      return;
+    } catch (_) {
+      // Фолбэк, если нативный обработчик не зарегистрирован.
+    }
+    await SystemSound.play(fallbackSound);
+  }
 
   Future<void> playShot() async {
-    if (!enabled) return;
-    HapticFeedback.lightImpact();
-    await SystemSound.play(SystemSoundType.click);
+    await _vibrate(HapticFeedback.lightImpact);
+    await _play('shot', SystemSoundType.click);
   }
 
   Future<void> playHit({bool sunk = false}) async {
-    if (!enabled) return;
     if (sunk) {
-      HapticFeedback.heavyImpact();
+      await _vibrate(HapticFeedback.heavyImpact);
+      await _play('sunk', SystemSoundType.alert);
     } else {
-      HapticFeedback.mediumImpact();
+      await _vibrate(HapticFeedback.mediumImpact);
+      await _play('hit', SystemSoundType.alert);
     }
-    await SystemSound.play(SystemSoundType.alert);
   }
 
   Future<void> playMiss() async {
-    if (!enabled) return;
-    HapticFeedback.selectionClick();
-    await SystemSound.play(SystemSoundType.click);
+    await _vibrate(HapticFeedback.selectionClick);
+    await _play('miss', SystemSoundType.click);
   }
 
   Future<void> playVictory() async {
-    if (!enabled) return;
-    HapticFeedback.heavyImpact();
-    await SystemSound.play(SystemSoundType.alert);
+    await _vibrate(HapticFeedback.heavyImpact);
+    await _play('victory', SystemSoundType.alert);
   }
 
   Future<void> playDefeat() async {
-    if (!enabled) return;
-    HapticFeedback.heavyImpact();
-    await SystemSound.play(SystemSoundType.click);
+    await _vibrate(HapticFeedback.heavyImpact);
+    await _play('defeat', SystemSoundType.click);
   }
 }
 
@@ -54,7 +77,10 @@ class BattleshipScreen extends StatefulWidget {
 }
 
 class _BattleshipScreenState extends State<BattleshipScreen> {
-  final BattleshipSoundController _sound = BattleshipSoundController(enabled: true);
+  final BattleshipSoundController _sound = BattleshipSoundController(
+    soundEnabled: true,
+    vibrationEnabled: true,
+  );
   MatchPhase? _lastPhase;
   String _lastStatus = '';
   Timer? _retryHintTimer;
@@ -88,7 +114,7 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
       if (c.phase == MatchPhase.finished) {
         if (c.statusText.startsWith('Победа')) {
           unawaited(_sound.playVictory());
-        } else if (c.statusText.startsWith('Поражение')) {
+        } else if (c.statusText.startsWith('Поражение') || c.statusText.startsWith('Вы вышли')) {
           unawaited(_sound.playDefeat());
         }
       } else if (c.statusText.contains('Потопил')) {
@@ -102,6 +128,40 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
       _lastStatus = c.statusText;
     }
     setState(() {});
+  }
+
+  Future<void> _confirmForfeitAndExit() async {
+    final c = widget.controller;
+    final inActiveMatch =
+        c.phase != MatchPhase.idle && c.phase != MatchPhase.finished;
+    if (!inActiveMatch) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Выйти из игры?'),
+        content: const Text(
+          'Партия будет завершена досрочно, сопернику отправится сигнал выхода.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Сдаться и выйти'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await c.forfeitGame();
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -121,14 +181,30 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
             icon: const Icon(Icons.more_vert),
             onSelected: (value) {
               if (value == 'toggle_sound') {
-                setState(() => _sound.enabled = !_sound.enabled);
+                setState(() => _sound.soundEnabled = !_sound.soundEnabled);
+              } else if (value == 'toggle_vibration') {
+                setState(
+                  () => _sound.vibrationEnabled = !_sound.vibrationEnabled,
+                );
+              } else if (value == 'forfeit_exit') {
+                unawaited(_confirmForfeitAndExit());
               }
             },
             itemBuilder: (context) => [
               CheckedPopupMenuItem(
                 value: 'toggle_sound',
-                checked: _sound.enabled,
+                checked: _sound.soundEnabled,
                 child: const Text('Звуковые эффекты'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'toggle_vibration',
+                checked: _sound.vibrationEnabled,
+                child: const Text('Вибрация'),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'forfeit_exit',
+                child: Text('Сдаться и выйти'),
               ),
             ],
           ),
@@ -139,35 +215,65 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Column(
             children: [
-              Text(
-                c.statusText,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
+              SizedBox(
+                height: 76,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      c.statusText,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (c.phase == MatchPhase.idle || c.phase == MatchPhase.finished)
+                      SizedBox(
+                        height: 34,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.redAccent,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => unawaited(c.inviteOpponent()),
+                          child: const Text('Вызвать на бой'),
+                        ),
+                      )
+                    else if (c.phase == MatchPhase.invited)
+                      SizedBox(
+                        height: 34,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => unawaited(c.acceptInvite()),
+                          child: const Text('Принять вызов'),
+                        ),
+                      )
+                    else if (showRetry)
+                      SizedBox(
+                        height: 34,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => unawaited(c.retryLastShot()),
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: Text(
+                            waitedSeconds >= 10
+                                ? 'Повторить (${waitedSeconds}с)'
+                                : 'Повторить выстрел',
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
-              if (c.phase == MatchPhase.idle || c.phase == MatchPhase.finished)
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-                  onPressed: () => unawaited(c.inviteOpponent()),
-                  child: const Text('Вызвать на бой'),
-                ),
-              if (c.phase == MatchPhase.invited)
-                FilledButton(
-                  onPressed: () => unawaited(c.acceptInvite()),
-                  child: const Text('Принять вызов'),
-                ),
-              if (showRetry) ...[
-                const SizedBox(height: 4),
-                OutlinedButton.icon(
-                  onPressed: () => unawaited(c.retryLastShot()),
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(
-                    waitedSeconds >= 10
-                        ? 'Повторить выстрел (${waitedSeconds}с)'
-                        : 'Повторить выстрел',
-                  ),
-                ),
-              ],
               const SizedBox(height: 6),
               Expanded(
                 flex: 6,
@@ -274,14 +380,17 @@ class _BoardGrid extends StatelessWidget {
           bg = const Color(0xFFFB8C00);
           child = const Center(
             child: Text(
-              '×',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              '☠️',
+              style: TextStyle(fontSize: 13, height: 1.0),
             ),
           );
         } else if (state == CellState.sunk) {
           bg = const Color(0xFFD32F2F);
           child = const Center(
-            child: Icon(Icons.close, size: 14, color: Colors.white),
+            child: Text(
+              '☠️',
+              style: TextStyle(fontSize: 15, height: 1.0),
+            ),
           );
         }
 
