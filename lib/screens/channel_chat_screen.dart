@@ -19,6 +19,7 @@ import '../games/chess/ui/chess_channel_card.dart';
 import '../games/chess/ui/chess_games_sheet.dart';
 import '../games/battleship/battleship_game.dart';
 import '../games/battleship/battleship_transport.dart';
+import '../games/battleship/mesh_game_transport.dart';
 import '../games/battleship/ui/battleship_screen.dart';
 import '../models/community.dart';
 import '../storage/community_store.dart';
@@ -238,6 +239,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   /// Failed image rows whose Retry is in progress.
   final Set<String> _mcoimgRetrying = {};
   ModalRoute<dynamic>? _route;
+  StreamSubscription<Uint8List>? _battleshipFramesSub;
+  IncomingMeshDm? _pendingBattleshipInvite;
 
   /// The channel chat currently registered as the visible conversation. A
   /// screen only clears the registration it owns, so one disposed after the
@@ -281,6 +284,26 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
       _connector = connector;
       if (_route?.isCurrent ?? true) _registerActive();
       unawaited(_showUnreadAnchor(connector));
+
+      _battleshipFramesSub?.cancel();
+      _battleshipFramesSub = connector.receivedFrames.listen((frame) {
+        if (!mounted || frame.isEmpty || frame[0] != respCodeChannelDataRecv) {
+          return;
+        }
+        final parsed = parseChannelDataFrame(frame);
+        if (parsed == null || parsed.dataType != meshcoreOpenDataType) return;
+        if (!connector.channelMapConfirmed) return;
+        final chId = connector.channelIdForSlot(parsed.channelIndex);
+        if (chId == null || chId != widget.channel.storageId) return;
+        final text = utf8.decode(parsed.payload, allowMalformed: true).trim();
+        if (!text.startsWith('MB|INV|')) return;
+        setState(() {
+          _pendingBattleshipInvite = IncomingMeshDm(
+            senderId: 'chan:${parsed.channelIndex}',
+            text: text,
+          );
+        });
+      });
     });
   }
 
@@ -504,6 +527,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _route?.secondaryAnimation?.removeStatusListener(_onCoveringRouteStatus);
+    _battleshipFramesSub?.cancel();
     _watchedImageStore?.removeListener(_onImageStoreChanged);
     _unregisterActive();
     _scrollController.showJumpToBottom.removeListener(_clearDividerAtBottom);
@@ -1068,6 +1092,28 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
               bottom: false,
               child: Column(
                 children: [
+                  if (_pendingBattleshipInvite != null)
+                    MaterialBanner(
+                      content: const Text('Входящий вызов на Морской бой'),
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            setState(() => _pendingBattleshipInvite = null);
+                          },
+                          child: const Text('Скрыть'),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            final invite = _pendingBattleshipInvite;
+                            setState(() => _pendingBattleshipInvite = null);
+                            unawaited(
+                              _openBattleship(context, initialInvite: invite),
+                            );
+                          },
+                          child: const Text('Принять'),
+                        ),
+                      ],
+                    ),
                   Expanded(
                     child: ChatBackdrop(
                       contentKey: _messageAreaKey,
@@ -3532,16 +3578,22 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
           connector.sendChannelMessage(widget.channel, markerText),
     );
   }
-  Future<void> _openBattleship(BuildContext context) async {
-  final connector = context.read<MeshCoreConnector>();
-  final transport = BattleshipTransport.fromChannel(
-    connector: connector,
-    channel: widget.channel,
-  );
+  Future<void> _openBattleship(
+    BuildContext context, {
+    IncomingMeshDm? initialInvite,
+  }) async {
+    final connector = context.read<MeshCoreConnector>();
+    final transport = BattleshipTransport.fromChannel(
+      connector: connector,
+      channel: widget.channel,
+    );
     final controller = BattleshipController(
       transport: transport,
-      opponentId: '',
+      opponentId: initialInvite?.senderId ?? '',
     );
+    if (initialInvite != null) {
+      await controller.handleIncomingMessage(initialInvite);
+    }
 
     try {
       await Navigator.of(context).push(
@@ -5082,3 +5134,4 @@ class _RouteRegionChips extends StatelessWidget {
     );
   }
 }
+

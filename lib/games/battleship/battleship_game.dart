@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+
 import 'mesh_game_transport.dart';
 
 enum CellState { empty, ship, miss, hit, sunk }
@@ -42,9 +44,10 @@ class BattleshipController extends ChangeNotifier {
 
   BattleshipController({required this.transport, required this.opponentId}) {
     randomizeFleet();
-    _sub = transport.incomingDirectMessages
-        .listen(_onMessage);
+    _sub = transport.incomingDirectMessages.listen(_onMessage);
   }
+
+  Future<void> handleIncomingMessage(IncomingMeshDm msg) => _onMessage(msg);
 
   static List<List<CellState>> _emptyBoard() =>
       List.generate(gridSize, (_) => List.filled(gridSize, CellState.empty));
@@ -154,11 +157,11 @@ class BattleshipController extends ChangeNotifier {
     statusText = 'Выстрел в (${r + 1}, ${c + 1})...';
     notifyListeners();
 
-if (opponentId.isEmpty) {
-  statusText = 'Нет ID соперника для отправки хода';
-  notifyListeners();
-  return;
-}
+    if (opponentId.isEmpty) {
+      statusText = 'Нет ID соперника для отправки хода';
+      notifyListeners();
+      return;
+    }
     await transport.sendDirectMessage(
       peerId: opponentId,
       text: 'MB|SHOT|$gameId|$seq|$r,$c',
@@ -170,16 +173,17 @@ if (opponentId.isEmpty) {
     if (parts.length < 3 || parts[0] != 'MB') return;
 
     final cmd = parts[1];
-    final canAcceptInvite = cmd == 'INV' &&
-    (opponentId.isEmpty ||
-        phase == MatchPhase.idle ||
-        phase == MatchPhase.invited);
+    final canAcceptInvite =
+        cmd == 'INV' &&
+        (opponentId.isEmpty ||
+            phase == MatchPhase.idle ||
+            phase == MatchPhase.invited);
 
-if (canAcceptInvite) {
-  opponentId = msg.senderId;
-} else if (opponentId.isNotEmpty && msg.senderId != opponentId) {
-  return;
-}
+    if (canAcceptInvite) {
+      opponentId = msg.senderId;
+    } else if (opponentId.isNotEmpty && msg.senderId != opponentId) {
+      return;
+    }
 
     final incomingGameId = parts[2];
 
@@ -248,7 +252,8 @@ if (canAcceptInvite) {
         statusText = 'Мимо. Ход соперника...';
       } else {
         phase = MatchPhase.myTurn;
-        statusText = code == 'S' ? 'Потопил! Стреляйте ещё' : 'Попадание! Стреляйте ещё';
+        statusText =
+            code == 'S' ? 'Потопил! Стреляйте ещё' : 'Попадание! Стреляйте ещё';
       }
       notifyListeners();
     } else if (cmd == 'GG') {
@@ -287,3 +292,4 @@ if (canAcceptInvite) {
     super.dispose();
   }
 }
+
