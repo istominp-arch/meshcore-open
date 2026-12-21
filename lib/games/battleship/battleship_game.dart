@@ -25,6 +25,7 @@ class ShipPlacement {
 class BattleshipController extends ChangeNotifier {
   static const int gridSize = 10;
   static const List<int> fleetSizes = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+  static const int totalFleetCells = 20;
 
   final MeshGameTransport transport;
   String opponentId;
@@ -51,6 +52,19 @@ class BattleshipController extends ChangeNotifier {
   int? get lastShotRow => _lastShotRow;
   int? get lastShotCol => _lastShotCol;
   DateTime? get lastShotAt => _lastShotAt;
+  String? _pendingGgGameId;
+  int _pendingGgRetries = 0;
+  bool _isSendingShot = false;
+
+  bool get canClaimVictoryByBoard {
+    var marked = 0;
+    for (final row in enemyBoard) {
+      for (final cell in row) {
+        if (cell == CellState.hit || cell == CellState.sunk) marked++;
+      }
+    }
+    return marked >= totalFleetCells && phase != MatchPhase.finished;
+  }
 
   BattleshipController({required this.transport, required this.opponentId}) {
     randomizeFleet();
@@ -127,18 +141,23 @@ class BattleshipController extends ChangeNotifier {
   }
 
   Future<void> inviteOpponent() async {
-    gameId = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+    final rawId = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+    gameId = rawId.length > 6 ? rawId.substring(rawId.length - 6) : rawId;
     enemyBoard = _emptyBoard();
     _outgoingSeq = 0;
     _seenEnemySeq.clear();
+    _pendingGgGameId = null;
+    _pendingGgRetries = 0;
+    _isSendingShot = false;
     phase = MatchPhase.waitingAck;
     statusText = 'Приглашение отправлено по LoRa...';
     notifyListeners();
 
-    final hash = _computeCommitHash();
+    final fullHash = _computeCommitHash();
+    final shortHash = fullHash.length > 8 ? fullHash.substring(0, 8) : fullHash;
     await transport.sendDirectMessage(
       peerId: opponentId,
-      text: 'MB|INV|$gameId|$hash',
+      text: 'MB:I:$gameId:$shortHash',
     );
   }
 
@@ -151,17 +170,21 @@ class BattleshipController extends ChangeNotifier {
     statusText = 'Принято. Ждём первый ход соперника...';
     notifyListeners();
 
+    _pendingGgGameId = null;
+    _pendingGgRetries = 0;
+    _isSendingShot = false;
     await transport.sendDirectMessage(
       peerId: opponentId,
-      text: 'MB|ACC|$gameId',
+      text: 'MB:A:$gameId',
     );
   }
 
   Future<void> fireAt(int r, int c) async {
-    if (phase != MatchPhase.myTurn || gameId == null) return;
+    if (_isSendingShot || phase != MatchPhase.myTurn || gameId == null) return;
     final current = enemyBoard[r][c];
     if (current != CellState.empty) return;
 
+    _isSendingShot = true;
     final seq = ++_outgoingSeq;
     phase = MatchPhase.waitingAck;
     statusText = 'Выстрел в (${r + 1}, ${c + 1})...';
@@ -172,6 +195,7 @@ class BattleshipController extends ChangeNotifier {
       if (fallbackPeer != null && fallbackPeer.isNotEmpty) {
         opponentId = fallbackPeer;
       } else {
+        _isSendingShot = false;
         phase = MatchPhase.myTurn;
         statusText = 'Нет ID соперника для отправки хода';
         notifyListeners();
@@ -183,14 +207,19 @@ class BattleshipController extends ChangeNotifier {
     _lastShotCol = c;
     _lastShotAt = DateTime.now();
 
-    await transport.sendDirectMessage(
-      peerId: opponentId,
-      text: 'MB|SHOT|$gameId|$seq|$r,$c',
-    );
+    final idx = r * gridSize + c;
+    try {
+      await transport.sendDirectMessage(
+        peerId: opponentId,
+        text: 'MB:S:$gameId:$seq:$idx',
+      );
+    } finally {
+      _isSendingShot = false;
+    }
   }
 
   Future<void> retryLastShot() async {
-    if (phase != MatchPhase.waitingAck || gameId == null) return;
+    if (_isSendingShot || phase != MatchPhase.waitingAck || gameId == null) return;
     final seq = _lastShotSeq;
     final r = _lastShotRow;
     final c = _lastShotCol;
@@ -204,14 +233,20 @@ class BattleshipController extends ChangeNotifier {
         return;
       }
     }
+    _isSendingShot = true;
     _lastShotAt = DateTime.now();
     statusText = 'Повтор отправки выстрела (${r + 1}, ${c + 1})...';
     notifyListeners();
 
-    await transport.sendDirectMessage(
-      peerId: opponentId,
-      text: 'MB|SHOT|$gameId|$seq|$r,$c',
-    );
+    final idx = r * gridSize + c;
+    try {
+      await transport.sendDirectMessage(
+        peerId: opponentId,
+        text: 'MB:S:$gameId:$seq:$idx',
+      );
+    } finally {
+      _isSendingShot = false;
+    }
   }
 
   String? _fallbackOpponentId() {
@@ -223,10 +258,31 @@ class BattleshipController extends ChangeNotifier {
   }
 
   Future<void> _onMessage(IncomingMeshDm msg) async {
-    final parts = msg.text.trim().split('|');
-    if (parts.length < 3 || parts[0] != 'MB') return;
+    final raw = msg.text.trim();
+    List<String> parts;
+    String cmd;
+    String incomingGameId;
 
-    final cmd = parts[1];
+    if (raw.startsWith('MB:')) {
+      parts = raw.split(':');
+      if (parts.length < 3) return;
+      cmd = switch (parts[1]) {
+        'I' => 'INV',
+        'A' => 'ACC',
+        'S' => 'SHOT',
+        'R' => 'RES',
+        'G' => 'GG',
+        'F' => 'FF',
+        _ => parts[1],
+      };
+      incomingGameId = parts[2];
+    } else {
+      parts = raw.split('|');
+      if (parts.length < 3 || parts[0] != 'MB') return;
+      cmd = parts[1];
+      incomingGameId = parts[2];
+    }
+
     final canAcceptInvite =
         cmd == 'INV' &&
         (opponentId.isEmpty ||
@@ -239,73 +295,116 @@ class BattleshipController extends ChangeNotifier {
       return;
     }
 
-    final incomingGameId = parts[2];
-
     if (cmd == 'INV' && parts.length >= 4) {
       gameId = incomingGameId;
       _enemyCommitHash = parts[3];
+      _pendingGgGameId = null;
+      _pendingGgRetries = 0;
       phase = MatchPhase.invited;
       statusText = 'Входящий вызов на Морской бой';
       notifyListeners();
       return;
     }
 
-    if (incomingGameId != gameId) return;
+    if (incomingGameId != gameId && cmd != 'GG' && cmd != 'FF') return;
 
     if (cmd == 'ACC') {
-      phase = MatchPhase.myTurn;
-      statusText = 'Соперник готов. Ваш ход!';
-      notifyListeners();
+      if (phase == MatchPhase.waitingAck || phase == MatchPhase.invited) {
+        phase = MatchPhase.myTurn;
+        statusText = 'Соперник готов. Ваш ход!';
+        notifyListeners();
+      }
     } else if (cmd == 'SHOT' && parts.length >= 5) {
+      if (phase == MatchPhase.finished) return;
       final seq = int.tryParse(parts[3]) ?? -1;
       if (_seenEnemySeq.contains(seq)) return;
       _seenEnemySeq.add(seq);
 
-      final coords = parts[4].split(',');
-      final r = int.parse(coords[0]);
-      final c = int.parse(coords[1]);
-      final res = _applyIncomingShot(r, c);
+      int r;
+      int c;
+      if (parts[4].contains(',')) {
+        final coords = parts[4].split(',');
+        r = int.parse(coords[0]);
+        c = int.parse(coords[1]);
+      } else {
+        final idx = int.parse(parts[4]);
+        r = idx ~/ gridSize;
+        c = idx % gridSize;
+      }
 
+      final res = _applyIncomingShot(r, c);
       final code = switch (res) {
         ShotResult.miss => 'M',
         ShotResult.hit => 'H',
         ShotResult.sunk => 'S',
       };
+      final idx = r * gridSize + c;
 
-      await transport.sendDirectMessage(
-        peerId: opponentId,
-        text: 'MB|RES|$gameId|$seq|$r,$c|$code',
-      );
-
-      if (myShips.every((s) => s.isSunk)) {
+      try {
         await transport.sendDirectMessage(
           peerId: opponentId,
-          text: 'MB|GG|$gameId',
+          text: 'MB:R:$gameId:$seq:$idx:$code',
         );
+      } catch (_) {}
+
+      if (myShips.every((s) => s.isSunk)) {
+        _pendingGgGameId = gameId;
+        _pendingGgRetries = 1;
+        try {
+          await transport.sendDirectMessage(
+            peerId: opponentId,
+            text: 'MB:G:$gameId',
+          );
+        } catch (_) {}
         phase = MatchPhase.finished;
         statusText = 'Поражение: весь флот потерян';
-      } else {
+      } else if (_pendingGgGameId != null && _pendingGgRetries < 2) {
+        _pendingGgRetries++;
+        try {
+          await transport.sendDirectMessage(
+            peerId: opponentId,
+            text: 'MB:G:$_pendingGgGameId',
+          );
+        } catch (_) {}
+      } else if (phase != MatchPhase.waitingAck) {
         phase = MatchPhase.myTurn;
         statusText = 'Ход соперника: ${res.name}. Ваш ход!';
       }
       notifyListeners();
     } else if (cmd == 'RES' && parts.length >= 6) {
-      final coords = parts[4].split(',');
-      final r = int.parse(coords[0]);
-      final c = int.parse(coords[1]);
+      final seq = int.tryParse(parts[3]);
+      if (_lastShotSeq != null && seq != null && seq != _lastShotSeq) {
+        return;
+      }
+
+      int r;
+      int c;
+      if (parts[4].contains(',')) {
+        final coords = parts[4].split(',');
+        r = int.parse(coords[0]);
+        c = int.parse(coords[1]);
+      } else {
+        final idx = int.parse(parts[4]);
+        r = idx ~/ gridSize;
+        c = idx % gridSize;
+      }
       final code = parts[5];
 
       _lastShotSeq = null;
       _lastShotRow = null;
       _lastShotCol = null;
       _lastShotAt = null;
+      _isSendingShot = false;
       enemyBoard[r][c] = switch (code) {
         'M' => CellState.miss,
         'S' => CellState.sunk,
         _ => CellState.hit,
       };
 
-      if (code == 'M') {
+      if (canClaimVictoryByBoard) {
+        phase = MatchPhase.finished;
+        statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
+      } else if (code == 'M') {
         phase = MatchPhase.enemyTurn;
         statusText = 'Мимо. Ход соперника...';
       } else {
@@ -315,10 +414,12 @@ class BattleshipController extends ChangeNotifier {
       }
       notifyListeners();
     } else if (cmd == 'GG') {
+      if (phase == MatchPhase.idle) return;
       _lastShotSeq = null;
       _lastShotRow = null;
       _lastShotCol = null;
       _lastShotAt = null;
+      _isSendingShot = false;
       phase = MatchPhase.finished;
       statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
       notifyListeners();
@@ -327,6 +428,7 @@ class BattleshipController extends ChangeNotifier {
       _lastShotRow = null;
       _lastShotCol = null;
       _lastShotAt = null;
+      _isSendingShot = false;
       phase = MatchPhase.finished;
       statusText = 'Победа: соперник сдался';
       notifyListeners();
@@ -347,7 +449,7 @@ class BattleshipController extends ChangeNotifier {
         try {
           await transport.sendDirectMessage(
             peerId: peer,
-            text: 'MB|FF|$currentGameId',
+            text: 'MB:F:$currentGameId',
           );
         } catch (_) {}
       }
