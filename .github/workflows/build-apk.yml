@@ -36,6 +36,45 @@ jobs:
           flutter-version: ${{ steps.flutter_ver.outputs.version }}
           cache: true
 
+      - name: Setup Android NDK (repair corrupted archive)
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_VER="28.2.13676358"
+          rm -rf "$SDK_ROOT/ndk/$NDK_VER" "$SDK_ROOT/.temp"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/cmdline-tools/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)"
+          do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            for attempt in 1 2 3; do
+              echo "Installing ndk;$NDK_VER (attempt $attempt)..."
+              rm -rf "$SDK_ROOT/ndk/$NDK_VER" "$SDK_ROOT/.temp"
+              if yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VER"; then
+                break
+              fi
+              sleep 5
+            done
+          fi
+
+          if [ ! -d "$SDK_ROOT/ndk/$NDK_VER" ] && [ -d "$SDK_ROOT/ndk" ]; then
+            FALLBACK_NDK=$(ls -1 "$SDK_ROOT/ndk" | sort -V | tail -n 1 || true)
+            if [ -n "$FALLBACK_NDK" ]; then
+              echo "Using fallback NDK: $FALLBACK_NDK"
+              echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$FALLBACK_NDK" >> "$GITHUB_ENV"
+            fi
+          fi
+
       - name: Stub ONNX if needed (optional fallback)
         run: |
           if [ -f scripts/onnx.sh ]; then
