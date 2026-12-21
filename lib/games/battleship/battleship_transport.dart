@@ -24,6 +24,8 @@ class BattleshipTransport implements MeshGameTransport {
 
   final StreamController<IncomingBattleshipFrame> _incoming =
       StreamController<IncomingBattleshipFrame>.broadcast();
+  final StreamController<IncomingMeshDm> _directMessages =
+      StreamController<IncomingMeshDm>.broadcast();
 
   BattleshipTransport({
     required this.connector,
@@ -77,8 +79,21 @@ class BattleshipTransport implements MeshGameTransport {
     _incoming.add(IncomingBattleshipFrame(channelId: channelId, payload: payload));
   }
 
+  @override
+  String get localPeerId => '';
+
+  @override
+  Future<void> sendDirectMessage({
+    required String peerId,
+    required String text,
+  }) async {}
+
+  @override
+  Stream<IncomingMeshDm> get incomingDirectMessages => _directMessages.stream;
+
   void dispose() {
     _incoming.close();
+ _directMessages.close();   
   }
 }
 
