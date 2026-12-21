@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import 'battleship_transport.dart';
 import 'mesh_game_transport.dart';
 
 enum CellState { empty, ship, miss, hit, sunk }
@@ -158,14 +159,28 @@ class BattleshipController extends ChangeNotifier {
     notifyListeners();
 
     if (opponentId.isEmpty) {
-      statusText = 'Нет ID соперника для отправки хода';
-      notifyListeners();
-      return;
+      final fallbackPeer = _fallbackOpponentId();
+      if (fallbackPeer != null && fallbackPeer.isNotEmpty) {
+        opponentId = fallbackPeer;
+      } else {
+        phase = MatchPhase.myTurn;
+        statusText = 'Нет ID соперника для отправки хода';
+        notifyListeners();
+        return;
+      }
     }
     await transport.sendDirectMessage(
       peerId: opponentId,
       text: 'MB|SHOT|$gameId|$seq|$r,$c',
     );
+  }
+
+  String? _fallbackOpponentId() {
+    if (transport is BattleshipTransport) {
+      final ch = (transport as BattleshipTransport).channelId.trim();
+      if (ch.isNotEmpty) return ch.startsWith('chan:') ? ch : 'chan:$ch';
+    }
+    return null;
   }
 
   Future<void> _onMessage(IncomingMeshDm msg) async {
