@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 
 import 'battleship_transport.dart';
 import 'mesh_game_transport.dart';
+import '../../storage/prefs_manager.dart';
 
 enum CellState { empty, ship, miss, hit, sunk }
+
 enum ShotResult { miss, hit, sunk }
+
 enum MatchPhase { idle, invited, waitingAck, myTurn, enemyTurn, finished }
 
 class ShipPlacement {
@@ -55,6 +58,10 @@ class BattleshipController extends ChangeNotifier {
   String? _pendingGgGameId;
   int _pendingGgRetries = 0;
   bool _isSendingShot = false;
+  String? sessionKey;
+  Timer? _shotRetryTimer;
+  int _shotRetryCount = 0;
+  final Map<int, ({int r, int c, String code})> _enemyShotResults = {};
 
   bool get canClaimVictoryByBoard {
     var marked = 0;
@@ -66,12 +73,179 @@ class BattleshipController extends ChangeNotifier {
     return marked >= totalFleetCells && phase != MatchPhase.finished;
   }
 
-  BattleshipController({required this.transport, required this.opponentId}) {
+  BattleshipController({
+    required this.transport,
+    required this.opponentId,
+    this.sessionKey,
+  }) {
     randomizeFleet();
     _sub = transport.incomingDirectMessages.listen(_onMessage);
   }
 
   Future<void> handleIncomingMessage(IncomingMeshDm msg) => _onMessage(msg);
+
+  String _sessionPrefsKey() =>
+      'battleship_session_${sessionKey?.isNotEmpty == true ? sessionKey : opponentId}';
+
+  Future<void> restoreSession() async {
+    final key = sessionKey;
+    if (key == null || key.isEmpty) return;
+    final raw = PrefsManager.instance.getString(_sessionPrefsKey());
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final savedGameId = data['gameId'] as String?;
+      if (savedGameId == null) return;
+
+      gameId = savedGameId;
+      opponentId = data['opponentId'] as String? ?? opponentId;
+      statusText = data['statusText'] as String? ?? 'Партия восстановлена';
+      phase = MatchPhase.values.byName(data['phase'] as String? ?? 'idle');
+      _outgoingSeq = data['outgoingSeq'] as int? ?? 0;
+      _enemyCommitHash = data['enemyCommitHash'] as String?;
+      _lastShotSeq = data['lastShotSeq'] as int?;
+      _lastShotRow = data['lastShotRow'] as int?;
+      _lastShotCol = data['lastShotCol'] as int?;
+      final lastShotAtMs = data['lastShotAtMs'] as int?;
+      _lastShotAt = lastShotAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(lastShotAtMs);
+
+      final myShipsData = data['myShips'] as List<dynamic>? ?? const [];
+      myShips = myShipsData.map((rawShip) {
+        final ship = rawShip as Map<String, dynamic>;
+        final cells = (ship['cells'] as List<dynamic>).map((rawPoint) {
+          final point = rawPoint as List<dynamic>;
+          return Point<int>(point[0] as int, point[1] as int);
+        }).toList();
+        final placed = ShipPlacement(ship['id'] as String, cells);
+        final hits = (ship['hits'] as List<dynamic>? ?? const []).map((
+          rawPoint,
+        ) {
+          final point = rawPoint as List<dynamic>;
+          return Point<int>(point[0] as int, point[1] as int);
+        });
+        placed.hits.addAll(hits);
+        return placed;
+      }).toList();
+
+      myBoard = _emptyBoard();
+      for (final ship in myShips) {
+        for (final point in ship.cells) {
+          myBoard[point.x][point.y] = CellState.ship;
+        }
+      }
+      for (final ship in myShips) {
+        if (ship.isSunk) {
+          for (final point in ship.cells) {
+            myBoard[point.x][point.y] = CellState.sunk;
+          }
+        } else {
+          for (final point in ship.hits) {
+            myBoard[point.x][point.y] = CellState.hit;
+          }
+        }
+      }
+
+      final myBoardData = data['myBoard'] as List<dynamic>? ?? const [];
+      if (myBoardData.length == gridSize) {
+        for (var r = 0; r < gridSize; r++) {
+          final row = myBoardData[r] as List<dynamic>;
+          for (var c = 0; c < gridSize; c++) {
+            myBoard[r][c] = CellState.values.byName(row[c] as String);
+          }
+        }
+      }
+
+      final boardData = data['enemyBoard'] as List<dynamic>? ?? const [];
+      enemyBoard = _emptyBoard();
+      if (boardData.length == gridSize) {
+        for (var r = 0; r < gridSize; r++) {
+          final row = boardData[r] as List<dynamic>;
+          for (var c = 0; c < gridSize; c++) {
+            enemyBoard[r][c] = CellState.values.byName(row[c] as String);
+          }
+        }
+      }
+
+      final seen = data['seenEnemySeq'] as List<dynamic>? ?? const [];
+      _seenEnemySeq
+        ..clear()
+        ..addAll(seen.map((value) => value as int));
+      final shotResults =
+          data['enemyShotResults'] as Map<String, dynamic>? ?? const {};
+      _enemyShotResults.clear();
+      for (final entry in shotResults.entries) {
+        final seq = int.tryParse(entry.key);
+        final record = entry.value as Map<String, dynamic>;
+        if (seq != null) {
+          _enemyShotResults[seq] = (
+            r: record['r'] as int,
+            c: record['c'] as int,
+            code: record['code'] as String,
+          );
+        }
+      }
+      if (phase == MatchPhase.waitingAck && _lastShotSeq != null) {
+        _startShotRetryTimer();
+      }
+      notifyListeners();
+    } catch (_) {
+      await clearSession();
+    }
+  }
+
+  Future<void> clearSession() async {
+    if (sessionKey == null || sessionKey!.isEmpty) return;
+    await PrefsManager.instance.remove(_sessionPrefsKey());
+  }
+
+  Future<void> _saveSession() async {
+    if (sessionKey == null ||
+        sessionKey!.isEmpty ||
+        gameId == null ||
+        phase == MatchPhase.finished ||
+        phase == MatchPhase.idle) {
+      return;
+    }
+    final data = <String, dynamic>{
+      'gameId': gameId,
+      'opponentId': opponentId,
+      'phase': phase.name,
+      'statusText': statusText,
+      'outgoingSeq': _outgoingSeq,
+      'enemyCommitHash': _enemyCommitHash,
+      'lastShotSeq': _lastShotSeq,
+      'lastShotRow': _lastShotRow,
+      'lastShotCol': _lastShotCol,
+      'lastShotAtMs': _lastShotAt?.millisecondsSinceEpoch,
+      'seenEnemySeq': _seenEnemySeq.toList(),
+      'enemyShotResults': {
+        for (final entry in _enemyShotResults.entries)
+          entry.key.toString(): {
+            'r': entry.value.r,
+            'c': entry.value.c,
+            'code': entry.value.code,
+          },
+      },
+      'myBoard': myBoard
+          .map((row) => row.map((cell) => cell.name).toList())
+          .toList(),
+      'myShips': myShips
+          .map(
+            (ship) => {
+              'id': ship.id,
+              'cells': ship.cells.map((point) => [point.x, point.y]).toList(),
+              'hits': ship.hits.map((point) => [point.x, point.y]).toList(),
+            },
+          )
+          .toList(),
+      'enemyBoard': enemyBoard
+          .map((row) => row.map((cell) => cell.name).toList())
+          .toList(),
+    };
+    await PrefsManager.instance.setString(_sessionPrefsKey(), jsonEncode(data));
+  }
 
   static List<List<CellState>> _emptyBoard() =>
       List.generate(gridSize, (_) => List.filled(gridSize, CellState.empty));
@@ -152,6 +326,7 @@ class BattleshipController extends ChangeNotifier {
     phase = MatchPhase.waitingAck;
     statusText = 'Приглашение отправлено по LoRa...';
     notifyListeners();
+    await _saveSession();
 
     final fullHash = _computeCommitHash();
     final shortHash = fullHash.length > 8 ? fullHash.substring(0, 8) : fullHash;
@@ -169,14 +344,12 @@ class BattleshipController extends ChangeNotifier {
     phase = MatchPhase.enemyTurn;
     statusText = 'Принято. Ждём первый ход соперника...';
     notifyListeners();
+    await _saveSession();
 
     _pendingGgGameId = null;
     _pendingGgRetries = 0;
     _isSendingShot = false;
-    await transport.sendDirectMessage(
-      peerId: opponentId,
-      text: 'MB:A:$gameId',
-    );
+    await transport.sendDirectMessage(peerId: opponentId, text: 'MB:A:$gameId');
   }
 
   Future<void> fireAt(int r, int c) async {
@@ -206,6 +379,9 @@ class BattleshipController extends ChangeNotifier {
     _lastShotRow = r;
     _lastShotCol = c;
     _lastShotAt = DateTime.now();
+    _shotRetryCount = 0;
+    _startShotRetryTimer();
+    await _saveSession();
 
     final idx = r * gridSize + c;
     try {
@@ -219,7 +395,9 @@ class BattleshipController extends ChangeNotifier {
   }
 
   Future<void> retryLastShot() async {
-    if (_isSendingShot || phase != MatchPhase.waitingAck || gameId == null) return;
+    if (_isSendingShot || phase != MatchPhase.waitingAck || gameId == null) {
+      return;
+    }
     final seq = _lastShotSeq;
     final r = _lastShotRow;
     final c = _lastShotCol;
@@ -244,9 +422,30 @@ class BattleshipController extends ChangeNotifier {
         peerId: opponentId,
         text: 'MB:S:$gameId:$seq:$idx',
       );
+      await _saveSession();
     } finally {
       _isSendingShot = false;
     }
+  }
+
+  void _startShotRetryTimer() {
+    _shotRetryTimer?.cancel();
+    _shotRetryTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (phase != MatchPhase.waitingAck ||
+          _isSendingShot ||
+          _shotRetryCount >= 10) {
+        _shotRetryTimer?.cancel();
+        return;
+      }
+      _shotRetryCount++;
+      unawaited(retryLastShot());
+    });
+  }
+
+  void _stopShotRetryTimer() {
+    _shotRetryTimer?.cancel();
+    _shotRetryTimer = null;
+    _shotRetryCount = 0;
   }
 
   String? _fallbackOpponentId() {
@@ -292,7 +491,9 @@ class BattleshipController extends ChangeNotifier {
 
     if (canAcceptInvite) {
       opponentId = msg.senderId;
-    } else if (opponentId.isNotEmpty && msg.senderId != opponentId && cmd != 'INV') {
+    } else if (opponentId.isNotEmpty &&
+        msg.senderId != opponentId &&
+        cmd != 'INV') {
       return;
     }
 
@@ -309,6 +510,7 @@ class BattleshipController extends ChangeNotifier {
       _pendingGgRetries = 0;
       phase = MatchPhase.invited;
       statusText = 'Входящий вызов на Морской бой';
+      unawaited(_saveSession());
       notifyListeners();
       return;
     }
@@ -319,14 +521,12 @@ class BattleshipController extends ChangeNotifier {
       if (phase == MatchPhase.waitingAck || phase == MatchPhase.invited) {
         phase = MatchPhase.myTurn;
         statusText = 'Соперник готов. Ваш ход!';
+        unawaited(_saveSession());
         notifyListeners();
       }
     } else if (cmd == 'SHOT' && parts.length >= 5) {
       if (phase == MatchPhase.finished) return;
       final seq = int.tryParse(parts[3]) ?? -1;
-      if (_seenEnemySeq.contains(seq)) return;
-      _seenEnemySeq.add(seq);
-
       int r;
       int c;
       if (parts[4].contains(',')) {
@@ -339,12 +539,28 @@ class BattleshipController extends ChangeNotifier {
         c = idx % gridSize;
       }
 
+      if (_seenEnemySeq.contains(seq)) {
+        final stored = _enemyShotResults[seq];
+        if (stored != null) {
+          final idx = stored.r * gridSize + stored.c;
+          try {
+            await transport.sendDirectMessage(
+              peerId: opponentId,
+              text: 'MB:R:$gameId:$seq:$idx:${stored.code}',
+            );
+          } catch (_) {}
+        }
+        return;
+      }
+      _seenEnemySeq.add(seq);
+
       final res = _applyIncomingShot(r, c);
       final code = switch (res) {
         ShotResult.miss => 'M',
         ShotResult.hit => 'H',
         ShotResult.sunk => 'S',
       };
+      _enemyShotResults[seq] = (r: r, c: c, code: code);
       final idx = r * gridSize + c;
 
       try {
@@ -377,6 +593,7 @@ class BattleshipController extends ChangeNotifier {
         phase = MatchPhase.myTurn;
         statusText = 'Ход соперника: ${res.name}. Ваш ход!';
       }
+      await _saveSession();
       notifyListeners();
     } else if (cmd == 'RES' && parts.length >= 6) {
       final seq = int.tryParse(parts[3]);
@@ -402,6 +619,7 @@ class BattleshipController extends ChangeNotifier {
       _lastShotCol = null;
       _lastShotAt = null;
       _isSendingShot = false;
+      _stopShotRetryTimer();
       enemyBoard[r][c] = switch (code) {
         'M' => CellState.miss,
         'S' => CellState.sunk,
@@ -416,8 +634,13 @@ class BattleshipController extends ChangeNotifier {
         statusText = 'Мимо. Ход соперника...';
       } else {
         phase = MatchPhase.myTurn;
-        statusText =
-            code == 'S' ? 'Потопил! Стреляйте ещё' : 'Попадание! Стреляйте ещё';
+        statusText = code == 'S'
+            ? 'Потопил! Стреляйте ещё'
+            : 'Попадание! Стреляйте ещё';
+      }
+      await _saveSession();
+      if (phase == MatchPhase.finished) {
+        await clearSession();
       }
       notifyListeners();
     } else if (cmd == 'GG') {
@@ -427,8 +650,10 @@ class BattleshipController extends ChangeNotifier {
       _lastShotCol = null;
       _lastShotAt = null;
       _isSendingShot = false;
+      _stopShotRetryTimer();
       phase = MatchPhase.finished;
       statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
+      await clearSession();
       notifyListeners();
     } else if (cmd == 'FF') {
       _lastShotSeq = null;
@@ -436,8 +661,10 @@ class BattleshipController extends ChangeNotifier {
       _lastShotCol = null;
       _lastShotAt = null;
       _isSendingShot = false;
+      _stopShotRetryTimer();
       phase = MatchPhase.finished;
       statusText = 'Победа: соперник сдался';
+      await clearSession();
       notifyListeners();
     }
   }
@@ -449,7 +676,9 @@ class BattleshipController extends ChangeNotifier {
     _lastShotCol = null;
     _lastShotAt = null;
 
-    if (currentGameId != null && phase != MatchPhase.idle && phase != MatchPhase.finished) {
+    if (currentGameId != null &&
+        phase != MatchPhase.idle &&
+        phase != MatchPhase.finished) {
       final peer = opponentId.isNotEmpty ? opponentId : _fallbackOpponentId();
       if (peer != null && peer.isNotEmpty) {
         opponentId = peer;
@@ -464,6 +693,8 @@ class BattleshipController extends ChangeNotifier {
 
     phase = MatchPhase.finished;
     statusText = 'Вы вышли из партии';
+    _stopShotRetryTimer();
+    await clearSession();
     notifyListeners();
   }
 
@@ -492,8 +723,8 @@ class BattleshipController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stopShotRetryTimer();
     _sub?.cancel();
     super.dispose();
   }
 }
-

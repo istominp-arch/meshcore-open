@@ -241,6 +241,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   ModalRoute<dynamic>? _route;
   StreamSubscription<Uint8List>? _battleshipFramesSub;
   IncomingMeshDm? _pendingBattleshipInvite;
+  BattleshipTransport? _battleshipTransport;
+  BattleshipController? _battleshipController;
 
   /// The channel chat currently registered as the visible conversation. A
   /// screen only clears the registration it owns, so one disposed after the
@@ -530,6 +532,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     _route?.secondaryAnimation?.removeStatusListener(_onCoveringRouteStatus);
     _battleshipFramesSub?.cancel();
+    _battleshipController?.dispose();
+    _battleshipController = null;
+    _battleshipTransport?.dispose();
+    _battleshipTransport = null;
     _watchedImageStore?.removeListener(_onImageStoreChanged);
     _unregisterActive();
     _scrollController.showJumpToBottom.removeListener(_clearDividerAtBottom);
@@ -849,9 +855,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             PopupMenuItem(
               value: 'gameNotices',
               child: _menuRow(
-                _gameNoticeSettings(
-                      context,
-                    )!.gameNoticesVisible(widget.channel.storageId)
+                _gameNoticeSettings(context)!
+                        .gameNoticesVisible(widget.channel.storageId)
                     ? Icons.check_box
                     : Icons.check_box_outline_blank,
                 context.l10n.channels_gameNotices,
@@ -3529,7 +3534,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             icon: Icons.sports_esports_outlined,
             label: chessMenuLabel(context, widget.channel),
           ),
-                    ChatComposerAction(
+          ChatComposerAction(
             id: 'battleship',
             icon: Icons.grid_on,
             label: 'Морской бой',
@@ -3558,9 +3563,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
           case 'games':
             showChessGamesSheet(context, widget.channel);
             break;
-                        case 'battleship':
-              _openBattleship(context);
-              break;
+          case 'battleship':
+            _openBattleship(context);
+            break;
         }
       },
     );
@@ -3580,33 +3585,48 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
           connector.sendChannelMessage(widget.channel, markerText),
     );
   }
+
   Future<void> _openBattleship(
     BuildContext context, {
     IncomingMeshDm? initialInvite,
   }) async {
+    final navigator = Navigator.of(context);
     final connector = context.read<MeshCoreConnector>();
-    final transport = BattleshipTransport.fromChannel(
-      connector: connector,
-      channel: widget.channel,
-    );
-    final controller = BattleshipController(
-      transport: transport,
-      opponentId: initialInvite?.senderId ?? '',
-    );
+    final existingController = _battleshipController;
+    final existingTransport = _battleshipTransport;
+    BattleshipTransport transport;
+    BattleshipController controller;
+    if (existingController != null &&
+        existingTransport != null &&
+        existingController.phase != MatchPhase.finished &&
+        existingController.phase != MatchPhase.idle) {
+      transport = existingTransport;
+      controller = existingController;
+    } else {
+      transport = BattleshipTransport.fromChannel(
+        connector: connector,
+        channel: widget.channel,
+      );
+      final sessionKey =
+          '${connector.storageKeyHex}:${widget.channel.storageId ?? 'slot:${widget.channel.index}'}';
+      controller = BattleshipController(
+        transport: transport,
+        opponentId: initialInvite?.senderId ?? '',
+        sessionKey: sessionKey,
+      );
+      await controller.restoreSession();
+      _battleshipTransport = transport;
+      _battleshipController = controller;
+    }
     if (initialInvite != null) {
       await controller.handleIncomingMessage(initialInvite);
     }
 
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => BattleshipScreen(controller: controller),
-        ),
-      );
-    } finally {
-      controller.dispose();
-      transport.dispose();
-    }
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (_) => BattleshipScreen(controller: controller),
+      ),
+    );
   }
 
   Future<void> _sendMessage() {
@@ -5136,4 +5156,3 @@ class _RouteRegionChips extends StatelessWidget {
     );
   }
 }
-

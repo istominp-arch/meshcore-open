@@ -14,6 +14,7 @@ import '../../storage/prefs_manager.dart';
 import '../game_packet.dart';
 import 'review_chess.dart';
 import '../battleship/battleship_packets.dart';
+
 /// A game payload heard on a channel.
 class ChessIncoming {
   final String channelId;

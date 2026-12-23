@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.media.ToneGenerator
+import android.media.AudioManager
 import android.view.View
 import androidx.activity.enableEdgeToEdge
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskLifecycleListener
@@ -16,6 +18,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import io.flutter.util.ViewUtils
 
 // FlutterFragmentActivity (a ComponentActivity) so enableEdgeToEdge() works:
@@ -131,6 +135,30 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "meshcore_open/battleship_sfx",
+        ).setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
+            if (call.method != "play") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val cue = call.argument<String>("cue") ?: ""
+            try {
+                val tone = when (cue) {
+                    "shot" -> ToneGenerator.TONE_PROP_BEEP
+                    "miss" -> ToneGenerator.TONE_PROP_NACK
+                    "hit", "sunk" -> ToneGenerator.TONE_PROP_ACK
+                    "victory" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+                    "defeat" -> ToneGenerator.TONE_CDMA_ALERT_NETWORK_LITE
+                    else -> ToneGenerator.TONE_PROP_BEEP
+                }
+                ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(tone, 180)
+                result.success(null)
+            } catch (_: Exception) {
+                result.success(null)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollCapture?.detach()
             scrollCapture = FlutterScrollCapture(
