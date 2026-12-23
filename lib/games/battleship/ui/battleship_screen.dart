@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,8 +11,9 @@ import '../battleship_game.dart';
 class BattleshipSoundController {
   bool soundEnabled;
   bool vibrationEnabled;
-  static const MethodChannel _channel =
-      MethodChannel('meshcore_open/battleship_sfx');
+  static const MethodChannel _channel = MethodChannel(
+    'meshcore_open/battleship_sfx',
+  );
 
   BattleshipSoundController({
     this.soundEnabled = true,
@@ -118,7 +120,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
       if (c.phase == MatchPhase.finished) {
         if (c.statusText.startsWith('Победа')) {
           unawaited(_sound.playVictory());
-        } else if (c.statusText.startsWith('Поражение') || c.statusText.startsWith('Вы вышли')) {
+        } else if (c.statusText.startsWith('Поражение') ||
+            c.statusText.startsWith('Вы вышли')) {
           unawaited(_sound.playDefeat());
         }
       } else if (c.statusText.contains('Потопил')) {
@@ -175,8 +178,7 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final showRetry =
-        c.phase == MatchPhase.waitingAck && c.lastShotSeq != null;
+    final showRetry = c.phase == MatchPhase.waitingAck && c.lastShotSeq != null;
     final waitedSeconds = c.lastShotAt == null
         ? 0
         : DateTime.now().difference(c.lastShotAt!).inSeconds;
@@ -195,7 +197,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
               } else if (value == 'toggle_vibration') {
                 final next = !_sound.vibrationEnabled;
                 setState(() => _sound.vibrationEnabled = next);
-                if (next) unawaited(_sound._vibrate(HapticFeedback.mediumImpact));
+                if (next)
+                  unawaited(_sound._vibrate(HapticFeedback.mediumImpact));
               } else if (value == 'forfeit_exit') {
                 unawaited(_confirmForfeitAndExit());
               } else if (value == 'pause_exit') {
@@ -241,11 +244,11 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                       textAlign: TextAlign.center,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
-                    if (c.phase == MatchPhase.idle || c.phase == MatchPhase.finished)
+                    if (c.phase == MatchPhase.idle ||
+                        c.phase == MatchPhase.finished)
                       SizedBox(
                         height: 34,
                         child: FilledButton(
@@ -333,10 +336,7 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                       child: Center(
                         child: AspectRatio(
                           aspectRatio: 1,
-                          child: _BoardGrid(
-                            board: c.myBoard,
-                            showShips: true,
-                          ),
+                          child: _BoardGrid(board: c.myBoard, showShips: true),
                         ),
                       ),
                     ),
@@ -370,10 +370,7 @@ class _BoardGrid extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF263238),
-            Color(0xFF102027),
-          ],
+          colors: [Color(0xFF263238), Color(0xFF102027)],
         ),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: const Color(0xFF546E7A), width: 1.2),
@@ -392,7 +389,8 @@ class _BoardGrid extends StatelessWidget {
           crossAxisSpacing: 2.5,
           mainAxisSpacing: 2.5,
         ),
-        itemCount: BattleshipController.gridSize * BattleshipController.gridSize,
+        itemCount:
+            BattleshipController.gridSize * BattleshipController.gridSize,
         itemBuilder: (context, index) {
           final r = index ~/ BattleshipController.gridSize;
           final c = index % BattleshipController.gridSize;
@@ -413,10 +411,7 @@ class _BoardGrid extends StatelessWidget {
           Widget? child;
 
           if (state == CellState.ship && showShips) {
-            cellGradient = const [
-              Color(0xFF42A5F5),
-              Color(0xFF1565C0),
-            ];
+            cellGradient = const [Color(0xFF42A5F5), Color(0xFF1565C0)];
             borderColor = const Color(0xFF90CAF9);
             shadows = const [
               BoxShadow(
@@ -426,10 +421,7 @@ class _BoardGrid extends StatelessWidget {
               ),
             ];
           } else if (state == CellState.miss) {
-            cellGradient = const [
-              Color(0xFFE3F2FD),
-              Color(0xFFBBDEFB),
-            ];
+            cellGradient = const [Color(0xFFE3F2FD), Color(0xFFBBDEFB)];
             child = const Center(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -448,10 +440,7 @@ class _BoardGrid extends StatelessWidget {
             );
           } else if (state == CellState.hit) {
             // Одиночное попадание: пламя поверх янтарного свечения.
-            cellGradient = const [
-              Color(0xFFFFB74D),
-              Color(0xFFEF6C00),
-            ];
+            cellGradient = const [Color(0xFFFFB74D), Color(0xFFEF6C00)];
             borderColor = const Color(0xFFFFE0B2);
             child = const Center(
               child: Text(
@@ -471,10 +460,7 @@ class _BoardGrid extends StatelessWidget {
             );
           } else if (state == CellState.sunk) {
             // Полностью потопленный корабль: череп с костями.
-            cellGradient = const [
-              Color(0xFFE53935),
-              Color(0xFF8E0000),
-            ];
+            cellGradient = const [Color(0xFFE53935), Color(0xFF8E0000)];
             borderColor = const Color(0xFFFF8A80);
             shadows = const [
               BoxShadow(
@@ -523,4 +509,3 @@ class _BoardGrid extends StatelessWidget {
     );
   }
 }
-

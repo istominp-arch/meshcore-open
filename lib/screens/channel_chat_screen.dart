@@ -855,9 +855,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             PopupMenuItem(
               value: 'gameNotices',
               child: _menuRow(
-                _gameNoticeSettings(
-                      context,
-                    )!.gameNoticesVisible(widget.channel.storageId)
+                _gameNoticeSettings(context)!
+                        .gameNoticesVisible(widget.channel.storageId)
                     ? Icons.check_box
                     : Icons.check_box_outline_blank,
                 context.l10n.channels_gameNotices,
@@ -3535,7 +3534,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
             icon: Icons.sports_esports_outlined,
             label: chessMenuLabel(context, widget.channel),
           ),
-                    ChatComposerAction(
+          ChatComposerAction(
             id: 'battleship',
             icon: Icons.grid_on,
             label: 'Морской бой',
@@ -3564,9 +3563,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
           case 'games':
             showChessGamesSheet(context, widget.channel);
             break;
-                        case 'battleship':
-              _openBattleship(context);
-              break;
+          case 'battleship':
+            _openBattleship(context);
+            break;
         }
       },
     );
@@ -3586,6 +3585,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
           connector.sendChannelMessage(widget.channel, markerText),
     );
   }
+
   Future<void> _openBattleship(
     BuildContext context, {
     IncomingMeshDm? initialInvite,
@@ -5156,4 +5156,3 @@ class _RouteRegionChips extends StatelessWidget {
     );
   }
 }
-

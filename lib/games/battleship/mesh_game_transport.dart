@@ -1,7 +1,10 @@
 /// Абстракция транспорта — подвязывается к вашему MeshCore Provider/Service
 abstract class MeshGameTransport {
   String get localPeerId;
-  Future<void> sendDirectMessage({required String peerId, required String text});
+  Future<void> sendDirectMessage({
+    required String peerId,
+    required String text,
+  });
   Stream<IncomingMeshDm> get incomingDirectMessages;
 }
 

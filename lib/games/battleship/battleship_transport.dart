@@ -136,4 +136,3 @@ class BattleshipTransport implements MeshGameTransport {
     _directMessages.close();
   }
 }
-
