@@ -22,7 +22,6 @@ class BattleshipSoundController {
     if (!vibrationEnabled) return;
     try {
       await action();
-      await HapticFeedback.vibrate();
     } catch (_) {
       try {
         await HapticFeedback.vibrate();
@@ -169,6 +168,10 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  void _pauseAndExit() {
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -195,6 +198,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                 if (next) unawaited(_sound._vibrate(HapticFeedback.mediumImpact));
               } else if (value == 'forfeit_exit') {
                 unawaited(_confirmForfeitAndExit());
+              } else if (value == 'pause_exit') {
+                _pauseAndExit();
               }
             },
             itemBuilder: (context) => [
@@ -209,6 +214,10 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                 child: const Text('Вибрация'),
               ),
               const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'pause_exit',
+                child: Text('Свернуть (не сдаться)'),
+              ),
               const PopupMenuItem(
                 value: 'forfeit_exit',
                 child: Text('Сдаться и выйти'),
@@ -438,7 +447,7 @@ class _BoardGrid extends StatelessWidget {
               ),
             );
           } else if (state == CellState.hit) {
-            // Одиночное попадание: дым поверх приглушённого янтарного свечения.
+            // Одиночное попадание: пламя поверх янтарного свечения.
             cellGradient = const [
               Color(0xFFFFB74D),
               Color(0xFFEF6C00),
@@ -446,7 +455,7 @@ class _BoardGrid extends StatelessWidget {
             borderColor = const Color(0xFFFFE0B2);
             child = const Center(
               child: Text(
-                '💨',
+                '🔥',
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.0,

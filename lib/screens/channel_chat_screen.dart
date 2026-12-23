@@ -241,6 +241,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   ModalRoute<dynamic>? _route;
   StreamSubscription<Uint8List>? _battleshipFramesSub;
   IncomingMeshDm? _pendingBattleshipInvite;
+  BattleshipTransport? _battleshipTransport;
+  BattleshipController? _battleshipController;
 
   /// The channel chat currently registered as the visible conversation. A
   /// screen only clears the registration it owns, so one disposed after the
@@ -530,6 +532,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     _route?.secondaryAnimation?.removeStatusListener(_onCoveringRouteStatus);
     _battleshipFramesSub?.cancel();
+    _battleshipController?.dispose();
+    _battleshipController = null;
+    _battleshipTransport?.dispose();
+    _battleshipTransport = null;
     _watchedImageStore?.removeListener(_onImageStoreChanged);
     _unregisterActive();
     _scrollController.showJumpToBottom.removeListener(_clearDividerAtBottom);
@@ -3585,28 +3591,41 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     IncomingMeshDm? initialInvite,
   }) async {
     final connector = context.read<MeshCoreConnector>();
-    final transport = BattleshipTransport.fromChannel(
-      connector: connector,
-      channel: widget.channel,
-    );
-    final controller = BattleshipController(
-      transport: transport,
-      opponentId: initialInvite?.senderId ?? '',
-    );
+    final existingController = _battleshipController;
+    final existingTransport = _battleshipTransport;
+    BattleshipTransport transport;
+    BattleshipController controller;
+    if (existingController != null &&
+        existingTransport != null &&
+        existingController.phase != MatchPhase.finished &&
+        existingController.phase != MatchPhase.idle) {
+      transport = existingTransport;
+      controller = existingController;
+    } else {
+      transport = BattleshipTransport.fromChannel(
+        connector: connector,
+        channel: widget.channel,
+      );
+      final sessionKey =
+          '${connector.storageKeyHex}:${widget.channel.storageId ?? 'slot:${widget.channel.index}'}';
+      controller = BattleshipController(
+        transport: transport,
+        opponentId: initialInvite?.senderId ?? '',
+        sessionKey: sessionKey,
+      );
+      await controller.restoreSession();
+      _battleshipTransport = transport;
+      _battleshipController = controller;
+    }
     if (initialInvite != null) {
       await controller.handleIncomingMessage(initialInvite);
     }
 
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => BattleshipScreen(controller: controller),
-        ),
-      );
-    } finally {
-      controller.dispose();
-      transport.dispose();
-    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BattleshipScreen(controller: controller),
+      ),
+    );
   }
 
   Future<void> _sendMessage() {
