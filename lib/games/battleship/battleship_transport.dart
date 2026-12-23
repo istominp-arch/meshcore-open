@@ -129,7 +129,6 @@ class BattleshipTransport implements MeshGameTransport {
     return _directMessages.stream;
   }
 
-  @override
   void dispose() {
     _framesSub?.cancel();
     _framesSub = null;

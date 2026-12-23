@@ -282,7 +282,7 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                           icon: const Icon(Icons.refresh, size: 16),
                           label: Text(
                             waitedSeconds >= 10
-                                ? 'Повторить (${waitedSeconds}с)'
+                                ? 'Повторить ($waitedSecondsс)'
                                 : 'Повторить выстрел',
                           ),
                         ),

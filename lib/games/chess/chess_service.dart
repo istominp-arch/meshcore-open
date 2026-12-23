@@ -6,7 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
 import '../hash_chain.dart';
-import '../battleship/battleship_packets.dart';
 import 'chess_game.dart';
 import 'chess_link.dart';
 import 'chess_packets.dart';

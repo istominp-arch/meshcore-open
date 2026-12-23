@@ -3590,6 +3590,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     BuildContext context, {
     IncomingMeshDm? initialInvite,
   }) async {
+    final navigator = Navigator.of(context);
     final connector = context.read<MeshCoreConnector>();
     final existingController = _battleshipController;
     final existingTransport = _battleshipTransport;
@@ -3621,7 +3622,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
       await controller.handleIncomingMessage(initialInvite);
     }
 
-    await Navigator.of(context).push(
+    await navigator.push(
       MaterialPageRoute(
         builder: (_) => BattleshipScreen(controller: controller),
       ),
