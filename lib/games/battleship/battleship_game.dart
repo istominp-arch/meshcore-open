@@ -395,8 +395,9 @@ class BattleshipController extends ChangeNotifier {
   }
 
   Future<void> retryLastShot() async {
-    if (_isSendingShot || phase != MatchPhase.waitingAck || gameId == null)
+    if (_isSendingShot || phase != MatchPhase.waitingAck || gameId == null) {
       return;
+    }
     final seq = _lastShotSeq;
     final r = _lastShotRow;
     final c = _lastShotCol;

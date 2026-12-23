@@ -197,8 +197,9 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
               } else if (value == 'toggle_vibration') {
                 final next = !_sound.vibrationEnabled;
                 setState(() => _sound.vibrationEnabled = next);
-                if (next)
+                if (next) {
                   unawaited(_sound._vibrate(HapticFeedback.mediumImpact));
+                }
               } else if (value == 'forfeit_exit') {
                 unawaited(_confirmForfeitAndExit());
               } else if (value == 'pause_exit') {
