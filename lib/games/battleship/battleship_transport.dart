@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../connector/meshcore_connector.dart';
-import '../../connector/meshcore_protocol.dart';
 import '../../models/channel.dart';
+import '../../services/image_chunk_transport.dart' show respCodeChannelDataRecv;
 import '../chess/chess_link.dart';
 import 'battleship_packets.dart';
 import 'mesh_game_transport.dart';
