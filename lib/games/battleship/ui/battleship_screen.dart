@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../l10n/l10n.dart';
 import '../battleship_game.dart';
 
 /// Простой контроллер звуковых эффектов без внешних ассетов и правок pubspec.yaml.
@@ -90,6 +91,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   MatchPhase? _lastPhase;
   String _lastStatus = '';
   Timer? _retryHintTimer;
+  int _lastShotsFired = 0;
+  int _lastShotsReceived = 0;
 
   // Контрастная точка промаха (тёмно-синяя; при желании можно заменить на Colors.redAccent).
   static const Color _missDotColor = Color(0xFF0D47A1);
@@ -97,6 +100,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   @override
   void initState() {
     super.initState();
+    _lastShotsFired = widget.controller.shotsFired;
+    _lastShotsReceived = widget.controller.shotsReceived;
     widget.controller.addListener(_onControllerChanged);
     _retryHintTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!mounted) return;
@@ -116,6 +121,12 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   void _onControllerChanged() {
     if (!mounted) return;
     final c = widget.controller;
+    if (c.shotsFired > _lastShotsFired ||
+        c.shotsReceived > _lastShotsReceived) {
+      unawaited(_sound.playShot());
+    }
+    _lastShotsFired = c.shotsFired;
+    _lastShotsReceived = c.shotsReceived;
     if (c.phase != _lastPhase || c.statusText != _lastStatus) {
       if (c.phase == MatchPhase.finished) {
         if (c.statusText.startsWith('Победа')) {
@@ -124,6 +135,12 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
             c.statusText.startsWith('Вы вышли')) {
           unawaited(_sound.playDefeat());
         }
+      } else if (c.statusText.contains('Ваш корабль потоплен')) {
+        unawaited(_sound.playHit(sunk: true));
+      } else if (c.statusText.contains('Ваш корабль подбит')) {
+        unawaited(_sound.playHit());
+      } else if (c.statusText.startsWith('Соперник промахнулся')) {
+        unawaited(_sound.playMiss());
       } else if (c.statusText.contains('Потопил')) {
         unawaited(_sound.playHit(sunk: true));
       } else if (c.statusText.contains('Попадание')) {
@@ -179,6 +196,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final showRetry = c.phase == MatchPhase.waitingAck && c.lastShotSeq != null;
+    final showAcceptRetry =
+        c.phase == MatchPhase.waitingAck && c.awaitingInviteConfirmation;
     final waitedSeconds = c.lastShotAt == null
         ? 0
         : DateTime.now().difference(c.lastShotAt!).inSeconds;
@@ -290,6 +309,19 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                                 : 'Повторить выстрел',
                           ),
                         ),
+                      )
+                    else if (showAcceptRetry)
+                      SizedBox(
+                        height: 34,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => unawaited(c.retryInviteAcceptance()),
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: Text(context.l10n.common_retry),
+                        ),
                       ),
                   ],
                 ),
@@ -313,7 +345,6 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
                             showShips: false,
                             onCellTap: (r, cIdx) async {
                               if (c.phase != MatchPhase.myTurn) return;
-                              await _sound.playShot();
                               await c.fireAt(r, cIdx);
                             },
                           ),

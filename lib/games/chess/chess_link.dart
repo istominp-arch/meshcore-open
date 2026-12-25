@@ -79,7 +79,10 @@ class ConnectorChessLink extends ChangeNotifier implements ChessLink {
     if (frame.isEmpty || frame[0] != respCodeChannelDataRecv) return;
     final parsed = parseChannelDataFrame(frame);
     if (parsed == null || parsed.dataType != meshcoreOpenDataType) return;
-    if (GamePacketHeader.appOf(parsed.payload) != GameApp.chess) return;
+    if (!BattleshipWire.isBattleshipPayload(parsed.payload) &&
+        GamePacketHeader.appOf(parsed.payload) != GameApp.chess) {
+      return;
+    }
     if (!connector.channelMapConfirmed) {
       // Slot numbers are not trustworthy until the channel list is loaded.
       if (_awaitingMap.length >= _maxBuffered) _awaitingMap.removeAt(0);
@@ -90,7 +93,6 @@ class ConnectorChessLink extends ChangeNotifier implements ChessLink {
   }
 
   void _emit(ParsedChannelData parsed) {
-    if (BattleshipWire.isBattleshipPayload(parsed.payload)) return;
     final channelId = connector.channelIdForSlot(parsed.channelIndex);
     if (channelId == null) return;
     _incoming.add(ChessIncoming(channelId, parsed.payload));

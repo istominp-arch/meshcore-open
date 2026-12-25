@@ -1,4 +1,4 @@
-# Chess
+# Chess and battleship
 
 Play chess with someone on a channel, or watch other people's games. Moves go over the mesh as small channel data packets, so games suit a slow network: each move can take its time, and anyone on the channel can follow along.
 
@@ -72,3 +72,9 @@ The inviter's first value after the commitment is kept for the game info, which 
 Players also check that the move gives the position in the packet. Spectators who missed moves take the position as it is. A draw accept only counts after a draw offer, and a timeout claim only when the game has a time per move and it has run out. Both are for the position they were sent in: one that crosses a move on air counts on neither phone.
 
 Your secret values stay on your phone, stored per radio with the rest of the game.
+
+## Battleship
+
+Open a channel, tap **+** next to the message box, then **Battleship**. Game invitations, acceptance, shots and results use the channel's game-data transport when the radio supports it, so they do not clutter the chat transcript. An incoming invitation must be accepted before play begins; if several players accept an open invitation, only the first acceptance confirmed by the inviter joins the match.
+
+A hit or sunk ship gives the shooter another shot. A miss passes the turn to the other player. Both players hear the shot and result sounds while the game screen is open. Repeated radio packets are acknowledged again without applying the shot twice.
