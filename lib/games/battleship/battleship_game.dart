@@ -58,8 +58,6 @@ class BattleshipController extends ChangeNotifier {
   int? get lastShotCol => _lastShotCol;
   DateTime? get lastShotAt => _lastShotAt;
   bool get awaitingInviteConfirmation => _awaitingInviteConfirmation;
-  String? _pendingGgGameId;
-  int _pendingGgRetries = 0;
   bool _isSendingShot = false;
   String? sessionKey;
   Timer? _shotRetryTimer;
@@ -342,8 +340,6 @@ class BattleshipController extends ChangeNotifier {
     enemyBoard = _emptyBoard();
     _outgoingSeq = 0;
     _seenEnemySeq.clear();
-    _pendingGgGameId = null;
-    _pendingGgRetries = 0;
     _isSendingShot = false;
     _awaitingInviteConfirmation = false;
     _inviteRequiresConfirmation = true;
@@ -377,8 +373,6 @@ class BattleshipController extends ChangeNotifier {
     notifyListeners();
     unawaited(_saveSession());
 
-    _pendingGgGameId = null;
-    _pendingGgRetries = 0;
     _isSendingShot = false;
     if (_awaitingInviteConfirmation) _startAcceptRetryTimer();
     await _sendInviteAcceptance();
@@ -598,8 +592,6 @@ class BattleshipController extends ChangeNotifier {
       _lastShotCol = null;
       _lastShotAt = null;
       _isSendingShot = false;
-      _pendingGgGameId = null;
-      _pendingGgRetries = 0;
       phase = MatchPhase.invited;
       statusText = 'Входящий вызов на Морской бой';
       unawaited(_saveSession());
@@ -703,8 +695,6 @@ class BattleshipController extends ChangeNotifier {
 
       final gameOver = myShips.every((s) => s.isSunk);
       if (gameOver) {
-        _pendingGgGameId = gameId;
-        _pendingGgRetries = 1;
         phase = MatchPhase.finished;
         statusText = 'Поражение: весь флот потерян';
       } else if (res == ShotResult.miss) {
