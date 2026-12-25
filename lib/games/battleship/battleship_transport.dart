@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../connector/meshcore_connector.dart';
+import '../../connector/meshcore_protocol.dart';
 import '../../models/channel.dart';
 import '../chess/chess_link.dart';
+import 'battleship_packets.dart';
 import 'mesh_game_transport.dart';
+
+const int _battleshipTextPacket = 1;
 
 class IncomingBattleshipFrame {
   final String channelId;
@@ -27,6 +31,7 @@ class BattleshipTransport implements MeshGameTransport {
   final StreamController<IncomingMeshDm> _directMessages =
       StreamController<IncomingMeshDm>.broadcast();
   StreamSubscription<Uint8List>? _framesSub;
+  StreamSubscription<ChessIncoming>? _linkSub;
 
   BattleshipTransport({
     required this.connector,
@@ -36,10 +41,12 @@ class BattleshipTransport implements MeshGameTransport {
 
   void _bindFrames() {
     _framesSub ??= connector.receivedFrames.listen(_onFrame);
+    _linkSub ??= link?.incoming.listen(_onLinkFrame);
   }
 
   void _onFrame(Uint8List frame) {
     if (frame.isEmpty) return;
+    if (frame[0] == respCodeChannelDataRecv) return;
     final decoded = utf8.decode(frame, allowMalformed: true);
     final idxColon = decoded.indexOf('MB:');
     final idxPipe = decoded.indexOf('MB|');
@@ -48,7 +55,18 @@ class BattleshipTransport implements MeshGameTransport {
         : idxPipe;
     if (idx < 0) return;
 
-    final text = decoded.substring(idx).trim();
+    _deliver(decoded.substring(idx).trim());
+  }
+
+  void _onLinkFrame(ChessIncoming incoming) {
+    if (incoming.channelId != channelId) return;
+    final envelope = BattleshipWire.decode(incoming.payload);
+    if (envelope == null || envelope.kind != _battleshipTextPacket) return;
+    _deliver(utf8.decode(envelope.body, allowMalformed: true).trim());
+  }
+
+  void _deliver(String text) {
+    if (!text.startsWith('MB:') && !text.startsWith('MB|')) return;
     final payload = Uint8List.fromList(utf8.encode(text));
     final senderId = 'chan:$channelId';
 
@@ -108,6 +126,8 @@ class BattleshipTransport implements MeshGameTransport {
 
   @override
   String get localPeerId {
+    final publicKey = connector.selfPublicKeyHex;
+    if (publicKey.isNotEmpty) return publicKey;
     final name = connector.selfName?.trim();
     if (name != null && name.isNotEmpty) return name;
     return connector.storageKeyHex;
@@ -119,8 +139,22 @@ class BattleshipTransport implements MeshGameTransport {
     required String text,
   }) async {
     _bindFrames();
-    final payload = Uint8List.fromList(utf8.encode(text));
-    await sendRaw(payload, targetChannelId: channelId);
+    final activeLink = link;
+    if (activeLink != null && activeLink.canSend) {
+      final payload = BattleshipWire.encode(
+        _battleshipTextPacket,
+        Uint8List.fromList(utf8.encode(text)),
+      );
+      if (await activeLink.send(channelId, payload)) return;
+    }
+
+    final channel = connector.channels
+        .where((c) => (c.storageId ?? 'slot:${c.index}') == channelId)
+        .firstOrNull;
+    if (channel == null) {
+      throw StateError('Battleship channel is unavailable: $channelId');
+    }
+    await connector.sendChannelMessage(channel, text);
   }
 
   @override
@@ -132,6 +166,8 @@ class BattleshipTransport implements MeshGameTransport {
   void dispose() {
     _framesSub?.cancel();
     _framesSub = null;
+    _linkSub?.cancel();
+    _linkSub = null;
     _incoming.close();
     _directMessages.close();
   }

@@ -14,10 +14,12 @@ import 'package:provider/provider.dart';
 
 import '../connector/meshcore_connector.dart';
 import '../games/chess/chess_channel_notices.dart';
+import '../games/chess/chess_link.dart';
 import '../games/chess/chess_service.dart';
 import '../games/chess/ui/chess_channel_card.dart';
 import '../games/chess/ui/chess_games_sheet.dart';
 import '../games/battleship/battleship_game.dart';
+import '../games/battleship/battleship_packets.dart';
 import '../games/battleship/battleship_transport.dart';
 import '../games/battleship/mesh_game_transport.dart';
 import '../games/battleship/ui/battleship_screen.dart';
@@ -240,6 +242,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   final Set<String> _mcoimgRetrying = {};
   ModalRoute<dynamic>? _route;
   StreamSubscription<Uint8List>? _battleshipFramesSub;
+  StreamSubscription<ChessIncoming>? _battleshipLinkSub;
   IncomingMeshDm? _pendingBattleshipInvite;
   BattleshipTransport? _battleshipTransport;
   BattleshipController? _battleshipController;
@@ -288,17 +291,46 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
       unawaited(_showUnreadAnchor(connector));
 
       _battleshipFramesSub?.cancel();
+      final battleshipChannelId =
+          widget.channel.storageId ?? 'slot:${widget.channel.index}';
       _battleshipFramesSub = connector.receivedFrames.listen((frame) {
         if (!mounted || frame.isEmpty) return;
         final text = _tryExtractBattleshipInviteText(frame);
         if (text == null || !text.startsWith('MB|INV|')) return;
         setState(() {
           _pendingBattleshipInvite = IncomingMeshDm(
-            senderId: 'chan:${widget.channel.index}',
+            senderId: 'chan:$battleshipChannelId',
             text: text,
           );
         });
       });
+      _battleshipLinkSub?.cancel();
+      _battleshipLinkSub = context.read<ChessService>().link.incoming.listen(
+        _onBattleshipLinkFrame,
+      );
+    });
+  }
+
+  void _onBattleshipLinkFrame(ChessIncoming incoming) {
+    final channelId =
+        widget.channel.storageId ?? 'slot:${widget.channel.index}';
+    if (!mounted || incoming.channelId != channelId) return;
+    final envelope = BattleshipWire.decode(incoming.payload);
+    if (envelope == null || envelope.kind != 1) return;
+    final text = utf8.decode(envelope.body, allowMalformed: true).trim();
+    final parts = text.split(':');
+    if (parts.length < 4 || parts[0] != 'MB' || parts[1] != 'I') return;
+    final activeGame = _battleshipController;
+    if (activeGame != null &&
+        activeGame.phase != MatchPhase.idle &&
+        activeGame.phase != MatchPhase.finished) {
+      return;
+    }
+    setState(() {
+      _pendingBattleshipInvite = IncomingMeshDm(
+        senderId: 'chan:${incoming.channelId}',
+        text: text,
+      );
     });
   }
 
@@ -532,6 +564,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     _route?.secondaryAnimation?.removeStatusListener(_onCoveringRouteStatus);
     _battleshipFramesSub?.cancel();
+    _battleshipLinkSub?.cancel();
     _battleshipController?.dispose();
     _battleshipController = null;
     _battleshipTransport?.dispose();
@@ -3592,6 +3625,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
   }) async {
     final navigator = Navigator.of(context);
     final connector = context.read<MeshCoreConnector>();
+    final chessLink = context.read<ChessService>().link;
     final existingController = _battleshipController;
     final existingTransport = _battleshipTransport;
     BattleshipTransport transport;
@@ -3606,6 +3640,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen>
       transport = BattleshipTransport.fromChannel(
         connector: connector,
         channel: widget.channel,
+        link: chessLink,
       );
       final sessionKey =
           '${connector.storageKeyHex}:${widget.channel.storageId ?? 'slot:${widget.channel.index}'}';

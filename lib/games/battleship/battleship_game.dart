@@ -39,6 +39,8 @@ class BattleshipController extends ChangeNotifier {
   MatchPhase phase = MatchPhase.idle;
   int _outgoingSeq = 0;
   final Set<int> _seenEnemySeq = {};
+  int shotsFired = 0;
+  int shotsReceived = 0;
 
   List<List<CellState>> myBoard = _emptyBoard();
   List<List<CellState>> enemyBoard = _emptyBoard();
@@ -55,12 +57,18 @@ class BattleshipController extends ChangeNotifier {
   int? get lastShotRow => _lastShotRow;
   int? get lastShotCol => _lastShotCol;
   DateTime? get lastShotAt => _lastShotAt;
+  bool get awaitingInviteConfirmation => _awaitingInviteConfirmation;
   String? _pendingGgGameId;
   int _pendingGgRetries = 0;
   bool _isSendingShot = false;
   String? sessionKey;
   Timer? _shotRetryTimer;
+  Timer? _acceptRetryTimer;
   int _shotRetryCount = 0;
+  int _acceptRetryCount = 0;
+  bool _awaitingInviteConfirmation = false;
+  bool _inviteRequiresConfirmation = false;
+  String? _selectedOpponentId;
   final Map<int, ({int r, int c, String code})> _enemyShotResults = {};
 
   bool get canClaimVictoryByBoard {
@@ -82,7 +90,10 @@ class BattleshipController extends ChangeNotifier {
     _sub = transport.incomingDirectMessages.listen(_onMessage);
   }
 
-  Future<void> handleIncomingMessage(IncomingMeshDm msg) => _onMessage(msg);
+  Future<void> handleIncomingMessage(IncomingMeshDm msg) {
+    _onMessage(msg);
+    return Future.value();
+  }
 
   String _sessionPrefsKey() =>
       'battleship_session_${sessionKey?.isNotEmpty == true ? sessionKey : opponentId}';
@@ -110,6 +121,11 @@ class BattleshipController extends ChangeNotifier {
       _lastShotAt = lastShotAtMs == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(lastShotAtMs);
+      _awaitingInviteConfirmation =
+          data['awaitingInviteConfirmation'] as bool? ?? false;
+      _inviteRequiresConfirmation =
+          data['inviteRequiresConfirmation'] as bool? ?? false;
+      _selectedOpponentId = data['selectedOpponentId'] as String?;
 
       final myShipsData = data['myShips'] as List<dynamic>? ?? const [];
       myShips = myShipsData.map((rawShip) {
@@ -189,6 +205,9 @@ class BattleshipController extends ChangeNotifier {
       if (phase == MatchPhase.waitingAck && _lastShotSeq != null) {
         _startShotRetryTimer();
       }
+      if (phase == MatchPhase.waitingAck && _awaitingInviteConfirmation) {
+        _startAcceptRetryTimer();
+      }
       notifyListeners();
     } catch (_) {
       await clearSession();
@@ -219,6 +238,9 @@ class BattleshipController extends ChangeNotifier {
       'lastShotRow': _lastShotRow,
       'lastShotCol': _lastShotCol,
       'lastShotAtMs': _lastShotAt?.millisecondsSinceEpoch,
+      'awaitingInviteConfirmation': _awaitingInviteConfirmation,
+      'inviteRequiresConfirmation': _inviteRequiresConfirmation,
+      'selectedOpponentId': _selectedOpponentId,
       'seenEnemySeq': _seenEnemySeq.toList(),
       'enemyShotResults': {
         for (final entry in _enemyShotResults.entries)
@@ -323,16 +345,19 @@ class BattleshipController extends ChangeNotifier {
     _pendingGgGameId = null;
     _pendingGgRetries = 0;
     _isSendingShot = false;
+    _awaitingInviteConfirmation = false;
+    _inviteRequiresConfirmation = true;
+    _selectedOpponentId = null;
     phase = MatchPhase.waitingAck;
     statusText = 'Приглашение отправлено по LoRa...';
     notifyListeners();
-    await _saveSession();
+    unawaited(_saveSession());
 
     final fullHash = _computeCommitHash();
     final shortHash = fullHash.length > 8 ? fullHash.substring(0, 8) : fullHash;
     await transport.sendDirectMessage(
       peerId: opponentId,
-      text: 'MB:I:$gameId:$shortHash',
+      text: 'MB:I:$gameId:$shortHash:${_encodePeerId(transport.localPeerId)}',
     );
   }
 
@@ -341,15 +366,67 @@ class BattleshipController extends ChangeNotifier {
     enemyBoard = _emptyBoard();
     _outgoingSeq = 0;
     _seenEnemySeq.clear();
-    phase = MatchPhase.enemyTurn;
-    statusText = 'Принято. Ждём первый ход соперника...';
+    _awaitingInviteConfirmation = _inviteRequiresConfirmation;
+    _selectedOpponentId = null;
+    phase = _awaitingInviteConfirmation
+        ? MatchPhase.waitingAck
+        : MatchPhase.enemyTurn;
+    statusText = _awaitingInviteConfirmation
+        ? 'Согласие отправлено. Ждём подтверждения...'
+        : 'Принято. Ждём первый ход соперника...';
     notifyListeners();
-    await _saveSession();
+    unawaited(_saveSession());
 
     _pendingGgGameId = null;
     _pendingGgRetries = 0;
     _isSendingShot = false;
-    await transport.sendDirectMessage(peerId: opponentId, text: 'MB:A:$gameId');
+    if (_awaitingInviteConfirmation) _startAcceptRetryTimer();
+    await _sendInviteAcceptance();
+  }
+
+  Future<void> retryInviteAcceptance() async {
+    if (!_awaitingInviteConfirmation ||
+        phase != MatchPhase.waitingAck ||
+        gameId == null) {
+      return;
+    }
+    await _sendInviteAcceptance();
+  }
+
+  Future<void> _sendInviteAcceptance() => transport.sendDirectMessage(
+    peerId: opponentId,
+    text: _inviteRequiresConfirmation
+        ? 'MB:A:$gameId:${_encodePeerId(transport.localPeerId)}'
+        : 'MB:A:$gameId',
+  );
+
+  void _startAcceptRetryTimer() {
+    _acceptRetryTimer?.cancel();
+    _acceptRetryCount = 0;
+    _acceptRetryTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_awaitingInviteConfirmation ||
+          phase != MatchPhase.waitingAck ||
+          _acceptRetryCount >= 10) {
+        _stopAcceptRetryTimer();
+        return;
+      }
+      _acceptRetryCount++;
+      unawaited(_sendInviteAcceptanceSafely());
+    });
+  }
+
+  Future<void> _sendInviteAcceptanceSafely() async {
+    try {
+      await _sendInviteAcceptance();
+    } catch (error) {
+      debugPrint('Battleship acceptance retry failed: $error');
+    }
+  }
+
+  void _stopAcceptRetryTimer() {
+    _acceptRetryTimer?.cancel();
+    _acceptRetryTimer = null;
+    _acceptRetryCount = 0;
   }
 
   Future<void> fireAt(int r, int c) async {
@@ -379,9 +456,10 @@ class BattleshipController extends ChangeNotifier {
     _lastShotRow = r;
     _lastShotCol = c;
     _lastShotAt = DateTime.now();
+    shotsFired++;
     _shotRetryCount = 0;
     _startShotRetryTimer();
-    await _saveSession();
+    unawaited(_saveSession());
 
     final idx = r * gridSize + c;
     try {
@@ -422,7 +500,7 @@ class BattleshipController extends ChangeNotifier {
         peerId: opponentId,
         text: 'MB:S:$gameId:$seq:$idx',
       );
-      await _saveSession();
+      unawaited(_saveSession());
     } finally {
       _isSendingShot = false;
     }
@@ -456,7 +534,7 @@ class BattleshipController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _onMessage(IncomingMeshDm msg) async {
+  void _onMessage(IncomingMeshDm msg) {
     final raw = msg.text.trim();
     List<String> parts;
     String cmd;
@@ -483,23 +561,37 @@ class BattleshipController extends ChangeNotifier {
     }
 
     final canAcceptInvite =
-        cmd == 'INV' &&
-        (opponentId.isEmpty ||
-            phase == MatchPhase.idle ||
-            phase == MatchPhase.invited ||
-            phase == MatchPhase.finished);
+        phase == MatchPhase.idle ||
+        phase == MatchPhase.invited ||
+        phase == MatchPhase.finished;
 
-    if (canAcceptInvite) {
+    if (cmd == 'INV' &&
+        parts.length >= 5 &&
+        _decodePeerId(parts[4]) == transport.localPeerId) {
+      return;
+    }
+    if (cmd == 'INV' &&
+        gameId == incomingGameId &&
+        msg.senderId == opponentId) {
+      return;
+    }
+    if (cmd == 'INV' && !canAcceptInvite) return;
+    if (cmd == 'INV') {
       opponentId = msg.senderId;
     } else if (opponentId.isNotEmpty &&
         msg.senderId != opponentId &&
-        cmd != 'INV') {
+        cmd != 'GG' &&
+        cmd != 'FF') {
       return;
     }
 
     if (cmd == 'INV' && parts.length >= 4) {
       gameId = incomingGameId;
       _enemyCommitHash = parts[3];
+      _inviteRequiresConfirmation =
+          parts.length >= 5 && _decodePeerId(parts[4]) != null;
+      _selectedOpponentId = null;
+      _awaitingInviteConfirmation = false;
       _seenEnemySeq.clear();
       _lastShotSeq = null;
       _lastShotRow = null;
@@ -518,40 +610,86 @@ class BattleshipController extends ChangeNotifier {
     if (incomingGameId != gameId && cmd != 'GG' && cmd != 'FF') return;
 
     if (cmd == 'ACC') {
-      if (phase == MatchPhase.waitingAck || phase == MatchPhase.invited) {
+      final accepterId = parts.length >= 4 ? _decodePeerId(parts[3]) : null;
+      if (_awaitingInviteConfirmation && accepterId == transport.localPeerId) {
+        return;
+      }
+      if (phase == MatchPhase.waitingAck && !_awaitingInviteConfirmation) {
+        opponentId = msg.senderId;
+        _selectedOpponentId = accepterId ?? msg.senderId;
         phase = MatchPhase.myTurn;
         statusText = 'Соперник готов. Ваш ход!';
         unawaited(_saveSession());
         notifyListeners();
+        if (_inviteRequiresConfirmation) {
+          unawaited(_sendInviteConfirmationSafely());
+        }
+      } else if (phase == MatchPhase.myTurn &&
+          _selectedOpponentId != null &&
+          _inviteRequiresConfirmation) {
+        unawaited(_sendInviteConfirmationSafely());
+      }
+    } else if (cmd == 'C' && parts.length >= 4) {
+      if (phase == MatchPhase.waitingAck && _awaitingInviteConfirmation) {
+        final acceptedPeerId = _decodePeerId(parts[3]);
+        _stopAcceptRetryTimer();
+        _awaitingInviteConfirmation = false;
+        if (acceptedPeerId == transport.localPeerId) {
+          phase = MatchPhase.enemyTurn;
+          statusText = 'Вызов принят. Ждём первый ход соперника...';
+        } else {
+          phase = MatchPhase.finished;
+          statusText = 'Вызов принят другим игроком';
+        }
+        unawaited(_saveSession());
+        if (phase == MatchPhase.finished) unawaited(clearSession());
+        notifyListeners();
+      } else if (phase == MatchPhase.invited) {
+        phase = MatchPhase.finished;
+        statusText = 'Вызов принят другим игроком';
+        unawaited(clearSession());
+        notifyListeners();
       }
     } else if (cmd == 'SHOT' && parts.length >= 5) {
       if (phase == MatchPhase.finished) return;
-      final seq = int.tryParse(parts[3]) ?? -1;
+      final seq = int.tryParse(parts[3]);
+      if (seq == null || seq < 0) return;
       int r;
       int c;
       if (parts[4].contains(',')) {
         final coords = parts[4].split(',');
-        r = int.parse(coords[0]);
-        c = int.parse(coords[1]);
+        if (coords.length != 2) return;
+        final parsedRow = int.tryParse(coords[0]);
+        final parsedCol = int.tryParse(coords[1]);
+        if (parsedRow == null || parsedCol == null) return;
+        r = parsedRow;
+        c = parsedCol;
       } else {
-        final idx = int.parse(parts[4]);
+        final idx = int.tryParse(parts[4]);
+        if (idx == null || idx < 0 || idx >= gridSize * gridSize) return;
         r = idx ~/ gridSize;
         c = idx % gridSize;
       }
+      if (r < 0 || r >= gridSize || c < 0 || c >= gridSize) return;
 
       if (_seenEnemySeq.contains(seq)) {
         final stored = _enemyShotResults[seq];
         if (stored != null) {
-          final idx = stored.r * gridSize + stored.c;
-          try {
-            await transport.sendDirectMessage(
-              peerId: opponentId,
-              text: 'MB:R:$gameId:$seq:$idx:${stored.code}',
-            );
-          } catch (_) {}
+          unawaited(
+            _sendShotResult(
+              seq,
+              stored.r,
+              stored.c,
+              stored.code,
+              gameOver:
+                  phase == MatchPhase.finished &&
+                  myShips.every((s) => s.isSunk),
+            ),
+          );
         }
         return;
       }
+      if (phase != MatchPhase.enemyTurn) return;
       _seenEnemySeq.add(seq);
 
       final res = _applyIncomingShot(r, c);
@@ -561,43 +699,29 @@ class BattleshipController extends ChangeNotifier {
         ShotResult.sunk => 'S',
       };
       _enemyShotResults[seq] = (r: r, c: c, code: code);
-      final idx = r * gridSize + c;
+      shotsReceived++;
 
-      try {
-        await transport.sendDirectMessage(
-          peerId: opponentId,
-          text: 'MB:R:$gameId:$seq:$idx:$code',
-        );
-      } catch (_) {}
-
-      if (myShips.every((s) => s.isSunk)) {
+      final gameOver = myShips.every((s) => s.isSunk);
+      if (gameOver) {
         _pendingGgGameId = gameId;
         _pendingGgRetries = 1;
-        try {
-          await transport.sendDirectMessage(
-            peerId: opponentId,
-            text: 'MB:G:$gameId',
-          );
-        } catch (_) {}
         phase = MatchPhase.finished;
         statusText = 'Поражение: весь флот потерян';
-      } else if (_pendingGgGameId != null && _pendingGgRetries < 2) {
-        _pendingGgRetries++;
-        try {
-          await transport.sendDirectMessage(
-            peerId: opponentId,
-            text: 'MB:G:$_pendingGgGameId',
-          );
-        } catch (_) {}
-      } else if (phase != MatchPhase.waitingAck) {
+      } else if (res == ShotResult.miss) {
         phase = MatchPhase.myTurn;
-        statusText = 'Ход соперника: ${res.name}. Ваш ход!';
+        statusText = 'Соперник промахнулся. Ваш ход!';
+      } else {
+        phase = MatchPhase.enemyTurn;
+        statusText = res == ShotResult.sunk
+            ? 'Ваш корабль потоплен. Ход соперника...'
+            : 'Ваш корабль подбит. Ход соперника...';
       }
-      await _saveSession();
       notifyListeners();
+      unawaited(_saveSession());
+      unawaited(_sendShotResult(seq, r, c, code, gameOver: gameOver));
     } else if (cmd == 'RES' && parts.length >= 6) {
       final seq = int.tryParse(parts[3]);
-      if (_lastShotSeq != null && seq != null && seq != _lastShotSeq) {
+      if (seq == null || seq != _lastShotSeq) {
         return;
       }
 
@@ -605,14 +729,28 @@ class BattleshipController extends ChangeNotifier {
       int c;
       if (parts[4].contains(',')) {
         final coords = parts[4].split(',');
-        r = int.parse(coords[0]);
-        c = int.parse(coords[1]);
+        if (coords.length != 2) return;
+        final parsedRow = int.tryParse(coords[0]);
+        final parsedCol = int.tryParse(coords[1]);
+        if (parsedRow == null || parsedCol == null) return;
+        r = parsedRow;
+        c = parsedCol;
       } else {
-        final idx = int.parse(parts[4]);
+        final idx = int.tryParse(parts[4]);
+        if (idx == null || idx < 0 || idx >= gridSize * gridSize) return;
         r = idx ~/ gridSize;
         c = idx % gridSize;
       }
       final code = parts[5];
+      if (r < 0 ||
+          r >= gridSize ||
+          c < 0 ||
+          c >= gridSize ||
+          r != _lastShotRow ||
+          c != _lastShotCol ||
+          (code != 'M' && code != 'H' && code != 'S')) {
+        return;
+      }
 
       _lastShotSeq = null;
       _lastShotRow = null;
@@ -638,9 +776,9 @@ class BattleshipController extends ChangeNotifier {
             ? 'Потопил! Стреляйте ещё'
             : 'Попадание! Стреляйте ещё';
       }
-      await _saveSession();
+      unawaited(_saveSession());
       if (phase == MatchPhase.finished) {
-        await clearSession();
+        unawaited(clearSession());
       }
       notifyListeners();
     } else if (cmd == 'GG') {
@@ -653,7 +791,7 @@ class BattleshipController extends ChangeNotifier {
       _stopShotRetryTimer();
       phase = MatchPhase.finished;
       statusText = 'Победа! (hash соперника: ${_enemyCommitHash ?? "-"})';
-      await clearSession();
+      unawaited(clearSession());
       notifyListeners();
     } else if (cmd == 'FF') {
       _lastShotSeq = null;
@@ -664,8 +802,57 @@ class BattleshipController extends ChangeNotifier {
       _stopShotRetryTimer();
       phase = MatchPhase.finished;
       statusText = 'Победа: соперник сдался';
-      await clearSession();
+      unawaited(clearSession());
       notifyListeners();
+    }
+  }
+
+  Future<void> _sendShotResult(
+    int seq,
+    int row,
+    int col,
+    String code, {
+    required bool gameOver,
+  }) async {
+    final idx = row * gridSize + col;
+    try {
+      await transport.sendDirectMessage(
+        peerId: opponentId,
+        text: 'MB:R:$gameId:$seq:$idx:$code',
+      );
+      if (gameOver) {
+        await transport.sendDirectMessage(
+          peerId: opponentId,
+          text: 'MB:G:$gameId',
+        );
+      }
+    } catch (error) {
+      debugPrint('Battleship response send failed: $error');
+    }
+  }
+
+  Future<void> _sendInviteConfirmationSafely() async {
+    final selectedOpponentId = _selectedOpponentId;
+    if (selectedOpponentId == null || gameId == null) return;
+    try {
+      await transport.sendDirectMessage(
+        peerId: opponentId,
+        text: 'MB:C:$gameId:${_encodePeerId(selectedOpponentId)}',
+      );
+    } catch (error) {
+      debugPrint('Battleship invite confirmation failed: $error');
+    }
+  }
+
+  String _encodePeerId(String peerId) =>
+      base64Url.encode(utf8.encode(peerId)).replaceAll('=', '');
+
+  String? _decodePeerId(String encoded) {
+    try {
+      final normalized = base64Url.normalize(encoded);
+      return utf8.decode(base64Url.decode(normalized));
+    } on FormatException {
+      return null;
     }
   }
 
@@ -694,6 +881,7 @@ class BattleshipController extends ChangeNotifier {
     phase = MatchPhase.finished;
     statusText = 'Вы вышли из партии';
     _stopShotRetryTimer();
+    _stopAcceptRetryTimer();
     await clearSession();
     notifyListeners();
   }
@@ -724,6 +912,7 @@ class BattleshipController extends ChangeNotifier {
   @override
   void dispose() {
     _stopShotRetryTimer();
+    _stopAcceptRetryTimer();
     _sub?.cancel();
     super.dispose();
   }
